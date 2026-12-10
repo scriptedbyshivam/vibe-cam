@@ -41,7 +41,7 @@ export class CameraManager {
               advanced: [{ zoom: capabilities.zoom.min }],
             });
           }
-        } catch (e) {}
+        } catch (e) { }
       }
 
       if (this.videoElement) {
@@ -79,7 +79,7 @@ export class CameraManager {
               advanced: [{ zoom: capabilities.zoom.min }],
             });
           }
-        } catch (e) {}
+        } catch (e) { }
       }
 
       if (this.videoElement) {
