@@ -1,7 +1,7 @@
 export class CameraManager {
   private currentStream: MediaStream | null = null;
   private videoElement: HTMLVideoElement | null = null;
-  private facingMode: 'user' | 'environment' = 'user';
+  private facingMode: "user" | "environment" = "user";
   private isMirrored = true;
 
   public async init(videoElement: HTMLVideoElement): Promise<MediaStream> {
@@ -17,9 +17,9 @@ export class CameraManager {
         facingMode: this.facingMode,
         width: { ideal: 1280 },
         height: { ideal: 720 },
-        frameRate: { ideal: 30 }
+        frameRate: { ideal: 30 },
       },
-      audio: false
+      audio: false,
     };
 
     try {
@@ -30,10 +30,15 @@ export class CameraManager {
       const [track] = stream.getVideoTracks();
       if (track) {
         try {
-          const capabilities = (track.getCapabilities && track.getCapabilities()) as any;
-          if (capabilities && capabilities.zoom && typeof capabilities.zoom.min === 'number') {
+          const capabilities = (track.getCapabilities &&
+            track.getCapabilities()) as any;
+          if (
+            capabilities &&
+            capabilities.zoom &&
+            typeof capabilities.zoom.min === "number"
+          ) {
             await (track as any).applyConstraints({
-              advanced: [{ zoom: capabilities.zoom.min }]
+              advanced: [{ zoom: capabilities.zoom.min }],
             });
           }
         } catch (e) {}
@@ -48,21 +53,30 @@ export class CameraManager {
 
       return stream;
     } catch (err) {
-      console.warn('Initial camera constraints failed, attempting fallback constraints:', err);
+      console.warn(
+        "Initial camera constraints failed, attempting fallback constraints:",
+        err,
+      );
       const fallbackConstraints: MediaStreamConstraints = {
         video: { facingMode: this.facingMode },
-        audio: false
+        audio: false,
       };
-      const stream = await navigator.mediaDevices.getUserMedia(fallbackConstraints);
+      const stream =
+        await navigator.mediaDevices.getUserMedia(fallbackConstraints);
       this.currentStream = stream;
 
       const [track] = stream.getVideoTracks();
       if (track) {
         try {
-          const capabilities = (track.getCapabilities && track.getCapabilities()) as any;
-          if (capabilities && capabilities.zoom && typeof capabilities.zoom.min === 'number') {
+          const capabilities = (track.getCapabilities &&
+            track.getCapabilities()) as any;
+          if (
+            capabilities &&
+            capabilities.zoom &&
+            typeof capabilities.zoom.min === "number"
+          ) {
             await (track as any).applyConstraints({
-              advanced: [{ zoom: capabilities.zoom.min }]
+              advanced: [{ zoom: capabilities.zoom.min }],
             });
           }
         } catch (e) {}
@@ -79,19 +93,19 @@ export class CameraManager {
     }
   }
 
-  public async toggleFacingMode(): Promise<'user' | 'environment'> {
-    this.facingMode = this.facingMode === 'user' ? 'environment' : 'user';
-    this.isMirrored = this.facingMode === 'user';
+  public async toggleFacingMode(): Promise<"user" | "environment"> {
+    this.facingMode = this.facingMode === "user" ? "environment" : "user";
+    this.isMirrored = this.facingMode === "user";
     await this.startStream();
     return this.facingMode;
   }
 
-  public getFacingMode(): 'user' | 'environment' {
+  public getFacingMode(): "user" | "environment" {
     return this.facingMode;
   }
 
   public isFrontCamera(): boolean {
-    return this.facingMode === 'user';
+    return this.facingMode === "user";
   }
 
   public toggleMirror(): boolean {
@@ -109,7 +123,7 @@ export class CameraManager {
 
   public stopStream() {
     if (this.currentStream) {
-      this.currentStream.getTracks().forEach(track => track.stop());
+      this.currentStream.getTracks().forEach((track) => track.stop());
       this.currentStream = null;
     }
     if (this.videoElement) {
