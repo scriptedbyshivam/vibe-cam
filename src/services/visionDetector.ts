@@ -62,3 +62,11 @@ public async initialize(): Promise<void> {
     this.isLoading = false;
   }
 }
+
+
+return {
+  face: faceData,
+  hands: handData,
+  metrics,
+  triggeredAction: null
+};
