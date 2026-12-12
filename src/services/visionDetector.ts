@@ -70,3 +70,60 @@ return {
   metrics,
   triggeredAction: null
 };
+
+let triggeredAction: 'drink' | 'glasses' | null = null;
+
+const now = performance.now();
+const canTrigger = now - this.lastTriggerTime > this.triggerCooldownMs;
+
+if (faceData.detected) {
+  const isHeadTiltedBack = faceData.pitch > 11;
+  const isHandNearMouth = handData.points.some(p => p.isNearMouth);
+
+  const isHandNearEyes = handData.points.some(p => p.isNearEyes);
+
+  let drinkScore = 0;
+
+  if (faceData.pitch > 0) {
+    drinkScore = Math.min(1, faceData.pitch / 25);
+
+    if (isHandNearMouth) {
+      drinkScore = Math.min(1, drinkScore + 0.45);
+    }
+  }
+
+  metrics.drinkScore = drinkScore;
+
+  let glassesScore = 0;
+
+  if (isHandNearEyes) {
+    glassesScore = 0.85;
+  }
+
+  metrics.glassesScore = glassesScore;
+
+  if (canTrigger) {
+    if (
+      (mode === 'both' || mode === 'drink') &&
+      (
+        (isHeadTiltedBack && isHandNearMouth) ||
+        faceData.pitch > 22
+      )
+    ) {
+      triggeredAction = 'drink';
+      this.lastTriggerTime = now;
+    } else if (
+      (mode === 'both' || mode === 'glasses') &&
+      isHandNearEyes
+    ) {
+      triggeredAction = 'glasses';
+      this.lastTriggerTime = now;
+    }
+  }
+
+  if (triggeredAction) {
+    metrics.statusText = `ACTION DETECTED: ${triggeredAction.toUpperCase()}`;
+  }
+}
+
+return { face: faceData, hands: handData, metrics, triggeredAction };
