@@ -486,3 +486,41 @@ public async preloadTomadaAudio(): Promise<void> {
     this.isPreloadingTomada = false;
   }
 }
+
+private moggedAudioBuffer: AudioBuffer | null = null;
+private isPreloadingAudio = false;
+
+public async preloadMoggedAudio(): Promise<void> {
+  if (this.moggedAudioBuffer || this.isPreloadingAudio) return;
+
+  this.isPreloadingAudio = true;
+  this.initContext();
+
+  try {
+    const audioUrl = '/audios/marlon_gets_mogged.mp3';
+    const response = await fetch(audioUrl);
+
+    if (!response.ok) {
+      throw new Error(`Failed to fetch audio: ${response.statusText}`);
+    }
+
+    const arrayBuffer = await response.arrayBuffer();
+
+    if (this.ctx) {
+      this.moggedAudioBuffer =
+        await this.ctx.decodeAudioData(arrayBuffer);
+
+      console.log(
+        'Viral Mog Audio loaded successfully!',
+        this.moggedAudioBuffer.duration
+      );
+    }
+  } catch (err) {
+    console.warn(
+      'Could not load custom mog audio file:',
+      err
+    );
+  } finally {
+    this.isPreloadingAudio = false;
+  }
+}
