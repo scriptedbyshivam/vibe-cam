@@ -524,3 +524,53 @@ public async preloadMoggedAudio(): Promise<void> {
     this.isPreloadingAudio = false;
   }
 }
+private moggerAudioBuffer: AudioBuffer | null = null;
+private isPreloadingMogger = false;
+
+public async preloadMoggerAudio(): Promise<void> {
+  if (this.moggerAudioBuffer || this.isPreloadingMogger) return;
+
+  this.isPreloadingMogger = true;
+  this.initContext();
+
+  try {
+    const audioUrl = '/audios/mogger.mp3';
+    const response = await fetch(audioUrl);
+
+    if (!response.ok) {
+      throw new Error(
+        `Failed to fetch mogger audio: ${response.statusText}`
+      );
+    }
+
+    const arrayBuffer = await response.arrayBuffer();
+
+    if (this.ctx) {
+      this.moggerAudioBuffer =
+        await this.ctx.decodeAudioData(arrayBuffer);
+
+      console.log(
+        'Mogger Audio loaded successfully!',
+        this.moggerAudioBuffer.duration
+      );
+    }
+  } catch (err) {
+    console.warn('Could not load mogger audio:', err);
+
+    try {
+      const fallbackUrl = '/src/audios/mogger.mp3';
+      const response = await fetch(fallbackUrl);
+
+      if (response.ok && this.ctx) {
+        const arrayBuffer = await response.arrayBuffer();
+
+        this.moggerAudioBuffer =
+          await this.ctx.decodeAudioData(arrayBuffer);
+      }
+    } catch (fbErr) {
+      console.warn('Failed to load mogger fallback:', fbErr);
+    }
+  } finally {
+    this.isPreloadingMogger = false;
+  }
+}
