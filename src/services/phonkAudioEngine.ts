@@ -437,3 +437,52 @@ class PhonkAudioEngine {
 }
 
 export const phonkAudio = new PhonkAudioEngine();
+
+private tomadaAudioBuffer: AudioBuffer | null = null;
+private isPreloadingTomada = false;
+
+public async preloadTomadaAudio(): Promise<void> {
+  if (this.tomadaAudioBuffer || this.isPreloadingTomada) return;
+
+  this.isPreloadingTomada = true;
+  this.initContext();
+
+  try {
+    const audioUrl = '/audios/Montagem_Tomada.mp3';
+    const response = await fetch(audioUrl);
+
+    if (!response.ok) {
+      throw new Error(`Failed to fetch audio: ${response.statusText}`);
+    }
+
+    const arrayBuffer = await response.arrayBuffer();
+
+    if (this.ctx) {
+      this.tomadaAudioBuffer =
+        await this.ctx.decodeAudioData(arrayBuffer);
+
+      console.log(
+        'Montagem Tomada Audio loaded successfully!',
+        this.tomadaAudioBuffer.duration
+      );
+    }
+  } catch (err) {
+    console.warn('Could not load Montagem Tomada audio:', err);
+
+    try {
+      const fallbackUrl = '/src/audios/Montagem_Tomada.mp3';
+      const response = await fetch(fallbackUrl);
+
+      if (response.ok && this.ctx) {
+        const arrayBuffer = await response.arrayBuffer();
+
+        this.tomadaAudioBuffer =
+          await this.ctx.decodeAudioData(arrayBuffer);
+      }
+    } catch (fbErr) {
+      console.warn('Failed to load Montagem Tomada fallback:', fbErr);
+    }
+  } finally {
+    this.isPreloadingTomada = false;
+  }
+}
