@@ -1,0 +1,439 @@
+import { PhonkTrackId, PhonkTrackInfo } from '../types';
+
+export interface AudioPlaybackInfo {
+  startTime: number;
+  durationMs: number;
+}
+
+export const PHONK_TRACKS: Record<PhonkTrackId, PhonkTrackInfo> = {
+  marlon_mogged: {
+    id: 'marlon_mogged',
+    title: 'MARLON GETS MOGGED (VIRAL 2026)',
+    bpm: 104,
+    vibe: 'Wasted Effect + Slowed Mog Beat',
+    dropDelaySeconds: 4.7,
+  },
+  montagem_tomada: {
+    id: 'montagem_tomada',
+    title: 'MONTAGEM TOMADA (GHOST IMPACT 2026)',
+    bpm: 130,
+    vibe: 'Phonk Ghost-Trails + 808 Sub Shatter',
+    dropDelaySeconds: 3.57,
+  },
+  tokyo_drift: {
+    id: 'tokyo_drift',
+    title: 'TOKYO DRIFT PHONK',
+    bpm: 140,
+    vibe: 'Aggressive 808 Cowbell Drift',
+    dropDelaySeconds: 1.6,
+  },
+  cyber_sigma: {
+    id: 'cyber_sigma',
+    title: 'CYBER SIGMA 2077',
+    bpm: 130,
+    vibe: 'Dark Cyberpunk Trap & Glitch',
+    dropDelaySeconds: 1.5,
+  },
+  gigachad_anthem: {
+    id: 'gigachad_anthem',
+    title: 'GIGACHAD ASCENDED',
+    bpm: 145,
+    vibe: 'Triumphant Sigma Cowbell Anthem',
+    dropDelaySeconds: 1.4,
+  },
+  mogger: {
+    id: 'mogger',
+    title: 'MOGGER (DARK MANGA 2026)',
+    bpm: 130,
+    vibe: 'Dark Manga Invert & Strobe Glitch',
+    dropDelaySeconds: 2.5,
+  }
+};
+
+class PhonkAudioEngine {
+  private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private recordingDestination: MediaStreamAudioDestinationNode | null = null;
+  private isPlaying = false;
+  private activeTimers: number[] = [];
+  private volume = 0.9;
+  private muted = false;
+
+  private currentAudioSource: AudioBufferSourceNode | null = null;
+  private lowpassFilter: BiquadFilterNode | null = null;
+
+  private initContext() {
+    if (!this.ctx) {
+      const AudioCtxClass =
+        window.AudioContext ||
+        (window as unknown as {
+          webkitAudioContext: typeof AudioContext
+        }).webkitAudioContext;
+
+      this.ctx = new AudioCtxClass({ sampleRate: 48000 });
+
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.setValueAtTime(
+        this.muted ? 0 : this.volume,
+        this.ctx.currentTime
+      );
+
+      this.recordingDestination = this.ctx.createMediaStreamDestination();
+
+      this.masterGain.connect(this.ctx.destination);
+      this.masterGain.connect(this.recordingDestination);
+    }
+
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+  }
+
+  private keepAliveOscillator: OscillatorNode | null = null;
+
+  public startKeepAlive(): void {
+    this.initContext();
+
+    if (!this.ctx || this.keepAliveOscillator) return;
+
+    try {
+      const osc = this.ctx.createOscillator();
+      const silentGain = this.ctx.createGain();
+
+      silentGain.gain.setValueAtTime(0.003, this.ctx.currentTime);
+      osc.frequency.setValueAtTime(18, this.ctx.currentTime);
+
+      osc.connect(silentGain);
+      silentGain.connect(this.ctx.destination);
+
+      osc.start();
+      this.keepAliveOscillator = osc;
+
+      if ('mediaSession' in navigator) {
+        navigator.mediaSession.playbackState = 'playing';
+      }
+    } catch (e) {
+      console.warn('[PhonkAudioEngine] Keep-alive failed:', e);
+    }
+  }
+
+  public getAudioStream(): MediaStream | null {
+    this.initContext();
+    return this.recordingDestination
+      ? this.recordingDestination.stream
+      : null;
+  }
+
+  public setVolume(vol: number) {
+    this.volume = Math.max(0, Math.min(1, vol));
+
+    if (this.masterGain && this.ctx && !this.muted) {
+      this.masterGain.gain.setValueAtTime(
+        this.volume,
+        this.ctx.currentTime
+      );
+    }
+  }
+
+  public setMuted(mute: boolean) {
+    this.muted = mute;
+
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setValueAtTime(
+        this.muted ? 0 : this.volume,
+        this.ctx.currentTime
+      );
+    }
+  }
+
+  public isMuted(): boolean {
+    return this.muted;
+  }
+
+  public getVolume(): number {
+    return this.volume;
+  }
+
+  public getContext(): AudioContext | null {
+    this.initContext();
+    return this.ctx;
+  }
+
+  private makeDistortionCurve(amount = 25): Float32Array {
+    const n = 256;
+    const curve = new Float32Array(n);
+    const deg = Math.PI / 180;
+
+    for (let i = 0; i < n; ++i) {
+      const x = (i * 2) / n - 1;
+      curve[i] =
+        ((3 + amount) * x * 20 * deg) /
+        (Math.PI + amount * Math.abs(x));
+    }
+
+    return curve;
+  }
+
+  private playPhonkCowbell(time: number, freq: number, gainVal = 0.6) {
+    if (!this.ctx || !this.masterGain) return;
+
+    const osc1 = this.ctx.createOscillator();
+    const osc2 = this.ctx.createOscillator();
+
+    osc1.type = 'square';
+    osc2.type = 'square';
+
+    osc1.frequency.setValueAtTime(freq, time);
+    osc2.frequency.setValueAtTime(freq * 1.485, time);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(freq * 1.2, time);
+    filter.Q.setValueAtTime(4, time);
+
+    const distortion = this.ctx.createWaveShaper();
+    distortion.curve = this.makeDistortionCurve(18);
+    distortion.oversample = '2x';
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(gainVal, time);
+    env.gain.exponentialRampToValueAtTime(0.001, time + 0.35);
+
+    osc1.connect(filter);
+    osc2.connect(filter);
+    filter.connect(distortion);
+    distortion.connect(env);
+    env.connect(this.masterGain);
+
+    osc1.start(time);
+    osc2.start(time);
+    osc1.stop(time + 0.36);
+    osc2.stop(time + 0.36);
+  }
+
+  private playKick(time: number, punch = 1) {
+    if (!this.ctx || !this.masterGain) return;
+
+    const osc = this.ctx.createOscillator();
+    const env = this.ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(160, time);
+    osc.frequency.exponentialRampToValueAtTime(42, time + 0.08);
+
+    env.gain.setValueAtTime(punch, time);
+    env.gain.exponentialRampToValueAtTime(0.001, time + 0.35);
+
+    osc.connect(env);
+    env.connect(this.masterGain);
+
+    osc.start(time);
+    osc.stop(time + 0.36);
+  }
+
+  private play808Sub(
+    time: number,
+    duration: number,
+    startFreq: number,
+    endFreq: number,
+    gainVal = 0.9
+  ) {
+    if (!this.ctx || !this.masterGain) return;
+
+    const osc = this.ctx.createOscillator();
+    const env = this.ctx.createGain();
+    const distortion = this.ctx.createWaveShaper();
+
+    distortion.curve = this.makeDistortionCurve(10);
+
+    osc.type = 'sawtooth';
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(180, time);
+
+    osc.frequency.setValueAtTime(startFreq * 1.5, time);
+    osc.frequency.exponentialRampToValueAtTime(startFreq, time + 0.03);
+
+    if (startFreq !== endFreq) {
+      osc.frequency.linearRampToValueAtTime(
+        endFreq,
+        time + duration * 0.8
+      );
+    }
+
+    env.gain.setValueAtTime(0.01, time);
+    env.gain.linearRampToValueAtTime(gainVal, time + 0.02);
+    env.gain.exponentialRampToValueAtTime(0.001, time + duration);
+
+    osc.connect(lp);
+    lp.connect(distortion);
+    distortion.connect(env);
+    env.connect(this.masterGain);
+
+    osc.start(time);
+    osc.stop(time + duration);
+  }
+
+  private playHiHat(time: number, open = false, volume = 0.3) {
+    if (!this.ctx || !this.masterGain) return;
+
+    const bufferSize = this.ctx.sampleRate * (open ? 0.2 : 0.05);
+    const buffer = this.ctx.createBuffer(
+      1,
+      bufferSize,
+      this.ctx.sampleRate
+    );
+
+    const data = buffer.getChannelData(0);
+
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.setValueAtTime(8000, time);
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(volume, time);
+    env.gain.exponentialRampToValueAtTime(
+      0.001,
+      time + (open ? 0.2 : 0.04)
+    );
+
+    noise.connect(filter);
+    filter.connect(env);
+    env.connect(this.masterGain);
+
+    noise.start(time);
+    noise.stop(time + (open ? 0.21 : 0.05));
+  }
+
+  private playSnare(time: number) {
+    if (!this.ctx || !this.masterGain) return;
+
+    const bufferSize = this.ctx.sampleRate * 0.18;
+    const buffer = this.ctx.createBuffer(
+      1,
+      bufferSize,
+      this.ctx.sampleRate
+    );
+
+    const data = buffer.getChannelData(0);
+
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.setValueAtTime(1200, time);
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.5, time);
+    env.gain.exponentialRampToValueAtTime(0.001, time + 0.18);
+
+    noise.connect(filter);
+    filter.connect(env);
+    env.connect(this.masterGain);
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(220, time);
+    osc.frequency.exponentialRampToValueAtTime(90, time + 0.1);
+
+    const bodyEnv = this.ctx.createGain();
+    bodyEnv.gain.setValueAtTime(0.4, time);
+    bodyEnv.gain.exponentialRampToValueAtTime(0.001, time + 0.12);
+
+    osc.connect(bodyEnv);
+    bodyEnv.connect(this.masterGain);
+
+    noise.start(time);
+    noise.stop(time + 0.19);
+    osc.start(time);
+    osc.stop(time + 0.13);
+  }
+
+  private playRiser(time: number, duration: number) {
+    if (!this.ctx || !this.masterGain) return;
+
+    const osc = this.ctx.createOscillator();
+    const env = this.ctx.createGain();
+
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(100, time);
+    osc.frequency.exponentialRampToValueAtTime(1200, time + duration);
+
+    env.gain.setValueAtTime(0.01, time);
+    env.gain.linearRampToValueAtTime(0.35, time + duration * 0.9);
+    env.gain.exponentialRampToValueAtTime(0.001, time + duration);
+
+    osc.connect(env);
+    env.connect(this.masterGain);
+
+    osc.start(time);
+    osc.stop(time + duration);
+  }
+
+  public playBassDropImpact(timeOffset = 0) {
+    this.initContext();
+
+    if (!this.ctx || !this.masterGain) return;
+
+    const now = this.ctx.currentTime + timeOffset;
+
+    const osc = this.ctx.createOscillator();
+    const env = this.ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(120, now);
+    osc.frequency.exponentialRampToValueAtTime(32, now + 0.8);
+
+    env.gain.setValueAtTime(1, now);
+    env.gain.exponentialRampToValueAtTime(0.001, now + 1.2);
+
+    osc.connect(env);
+    env.connect(this.masterGain);
+
+    osc.start(now);
+    osc.stop(now + 1.25);
+
+    this.playKick(now, 1.2);
+  }
+
+  // Remaining soundboard and playback methods will be added in later commits.
+
+  public stop() {
+    this.isPlaying = false;
+
+    this.activeTimers.forEach(t => clearTimeout(t));
+    this.activeTimers = [];
+
+    if (this.currentAudioSource) {
+      try {
+        this.currentAudioSource.stop();
+        this.currentAudioSource.disconnect();
+      } catch {}
+
+      this.currentAudioSource = null;
+    }
+
+    if (this.lowpassFilter) {
+      try {
+        this.lowpassFilter.disconnect();
+      } catch {}
+
+      this.lowpassFilter = null;
+    }
+  }
+}
+
+export const phonkAudio = new PhonkAudioEngine();
