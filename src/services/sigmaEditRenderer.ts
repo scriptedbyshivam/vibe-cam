@@ -226,3 +226,30 @@ private startDarkMangaStrobe(options: EditRenderOptions) {
 }
   }
 }
+
+private getLastKickIndex(
+  beatKicks: number[],
+  elapsed: number
+): number {
+  for (let i = beatKicks.length - 1; i >= 0; i--) {
+    if (elapsed >= beatKicks[i]) return i;
+  }
+
+  return -1;
+}
+
+/**
+ * HARD CUT JUMP EFFECTS
+ */
+private renderBeatHardSnaps(
+  ctx: CanvasRenderingContext2D,
+  frame: FrameRecord,
+  w: number,
+  h: number,
+  elapsed: number,
+  beatKicks: number[],
+  effectiveEye: { x: number; y: number } | undefined,
+  isMirrored: boolean
+) {
+  // Copy the complete original method body here.
+}
