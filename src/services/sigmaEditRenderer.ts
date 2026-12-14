@@ -213,3 +213,16 @@ private startGhostTrailImpact(options: EditRenderOptions) {
   this.startGhostTrailImpact(options);
   return;
 }}
+
+/**
+ * Preset 3: Dark Manga Invert & Strobe Glitch
+ */
+private startDarkMangaStrobe(options: EditRenderOptions) {
+
+  public stop() {
+    if (options.preset === 'dark_manga_strobe') {
+  this.startDarkMangaStrobe(options);
+  return;
+}
+  }
+}
