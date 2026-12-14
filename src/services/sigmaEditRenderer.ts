@@ -202,3 +202,14 @@ export class SigmaEditRenderer {
 }
 
 export const sigmaEditRenderer = new SigmaEditRenderer();
+/**
+ * PHONK GHOST-TRAIL & BEAT IMPACT ENGINE
+ */
+private startGhostTrailImpact(options: EditRenderOptions) {
+  if (
+  options.preset === 'ghost_trail_impact' ||
+  options.preset === 'parallax_dual_speed'
+) {
+  this.startGhostTrailImpact(options);
+  return;
+}}
