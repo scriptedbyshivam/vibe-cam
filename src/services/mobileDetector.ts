@@ -30,3 +30,44 @@ export class MobileDetector {
     const cores = navigator.hardwareConcurrency || 4;
     this._isLowPower = this._isMobile || cores <= 4;
   }
+
+  public isMobile(): boolean {
+    return this._isMobile;
+  }
+
+  public isTouch(): boolean {
+    return this._isTouch;
+  }
+
+  public isLowPower(): boolean {
+    return this._isLowPower;
+  }
+
+  /**
+   * Interval between AI Face & Hand detection runs (in ms)
+   * Desktop: ~50ms (20 FPS)
+   * Mobile: ~90ms (11 FPS) - plenty for human gesture speeds (1500ms+) with 50% less CPU
+   */
+  public getAiDetectIntervalMs(): number {
+    return this._isMobile ? 90 : 50;
+  }
+
+  /**
+   * Interval between camera buffer frame pushes (in ms)
+   * Desktop: ~33ms (30 FPS)
+   * Mobile: ~50ms (20 FPS) - buttery smooth with fluid frame blending, 33% less memory churn
+   */
+  public getBufferPushIntervalMs(): number {
+    return this._isMobile ? 50 : 33;
+  }
+
+  /**
+   * Maximum duration of rolling buffer to keep in memory (in ms)
+   * Desktop: 6500ms
+   * Mobile: 3800ms (edit only needs 3500ms, saves ~200MB of mobile RAM)
+   */
+  public getMaxBufferDurationMs(): number {
+    return this._isMobile ? 3800 : 6500;
+  }
+
+
