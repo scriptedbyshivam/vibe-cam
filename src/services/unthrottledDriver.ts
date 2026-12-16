@@ -58,4 +58,42 @@ export class UnthrottledDriver {
     }
   }
 
+  public register(cb: TickCallback): () => void {
+    this.listeners.add(cb);
+    if (!this.isRunning) {
+      this.start();
+    }
+    return () => {
+      this.listeners.delete(cb);
+      if (this.listeners.size === 0) {
+        this.stop();
+      }
+    };
+  }
 
+  public recordRafTick(now = performance.now()) {
+    this.lastRafTime = now;
+  }
+
+  public dispatchTick(now = performance.now()) {
+    for (const listener of this.listeners) {
+      try {
+        listener(now);
+      } catch (err) {
+        console.error('[UnthrottledDriver] Listener error:', err);
+      }
+    }
+  }
+
+  public start() {
+    this.isRunning = true;
+    this.worker?.postMessage('start');
+  }
+
+  public stop() {
+    this.isRunning = false;
+    this.worker?.postMessage('stop');
+  }
+}
+
+export const unthrottledDriver = new UnthrottledDriver();
