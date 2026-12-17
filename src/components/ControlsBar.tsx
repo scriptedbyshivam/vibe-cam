@@ -1,19 +1,31 @@
 
 import React from 'react';
-import { Maximize, Camera, FlipHorizontal } from 'lucide-react';
+import {
+  Maximize,
+  Camera,
+  FlipHorizontal,
+  Coffee,
+  Eye
+} from 'lucide-react';
+
+type TriggerMode = 'both' | 'drink' | 'glasses';
 
 interface ControlsBarProps {
   isEditing: boolean;
   onSwitchCamera: () => void;
   onToggleMirror: () => void;
   isMirrored: boolean;
+  triggerMode: TriggerMode;
+  onChangeTriggerMode: (mode: TriggerMode) => void;
 }
 
 export const ControlsBar: React.FC<ControlsBarProps> = ({
   isEditing,
   onSwitchCamera,
   onToggleMirror,
-  isMirrored
+  isMirrored,
+  triggerMode,
+  onChangeTriggerMode
 }) => {
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
@@ -36,6 +48,51 @@ export const ControlsBar: React.FC<ControlsBarProps> = ({
           <span className="text-[10px] text-gray-400 font-mono">
             {isEditing ? 'EDITING...' : 'READY'}
           </span>
+        </div>
+
+        <div className="hidden sm:block h-5 w-[1px] bg-cyber-green/30" />
+
+        {/* Trigger Mode Selector */}
+        <div className="flex items-center bg-gray-900/80 p-0.5 rounded-full border border-gray-700/80 text-[11px] font-mono">
+
+          <button
+            onClick={() => onChangeTriggerMode('both')}
+            className={`px-2.5 py-1 rounded-full transition-all flex items-center gap-1 ${
+              triggerMode === 'both'
+                ? 'bg-cyber-green text-black font-bold'
+                : 'text-gray-400 hover:text-white'
+            }`}
+            title="Auto-detect Drink Sip OR Glasses adjust"
+          >
+            <span>BOTH</span>
+          </button>
+
+          <button
+            onClick={() => onChangeTriggerMode('drink')}
+            className={`px-2.5 py-1 rounded-full transition-all flex items-center gap-1 ${
+              triggerMode === 'drink'
+                ? 'bg-cyber-green text-black font-bold'
+                : 'text-gray-400 hover:text-white'
+            }`}
+            title="Detect Drink Sip only"
+          >
+            <Coffee className="w-3 h-3" />
+            <span className="hidden md:inline">DRINK</span>
+          </button>
+
+          <button
+            onClick={() => onChangeTriggerMode('glasses')}
+            className={`px-2.5 py-1 rounded-full transition-all flex items-center gap-1 ${
+              triggerMode === 'glasses'
+                ? 'bg-cyber-green text-black font-bold'
+                : 'text-gray-400 hover:text-white'
+            }`}
+            title="Detect Glasses adjust only"
+          >
+            <Eye className="w-3 h-3" />
+            <span className="hidden md:inline">GLASSES</span>
+          </button>
+
         </div>
 
         <div className="hidden sm:block h-5 w-[1px] bg-cyber-green/30" />
