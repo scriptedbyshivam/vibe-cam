@@ -1,15 +1,19 @@
 
 import React from 'react';
-import { Maximize, Camera } from 'lucide-react';
+import { Maximize, Camera, FlipHorizontal } from 'lucide-react';
 
 interface ControlsBarProps {
   isEditing: boolean;
   onSwitchCamera: () => void;
+  onToggleMirror: () => void;
+  isMirrored: boolean;
 }
 
 export const ControlsBar: React.FC<ControlsBarProps> = ({
   isEditing,
-  onSwitchCamera
+  onSwitchCamera,
+  onToggleMirror,
+  isMirrored
 }) => {
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
@@ -43,6 +47,19 @@ export const ControlsBar: React.FC<ControlsBarProps> = ({
           title="Switch front / rear camera"
         >
           <Camera className="w-4 h-4" />
+        </button>
+
+        {/* Mirror Toggle Button */}
+        <button
+          onClick={onToggleMirror}
+          className={`p-2 rounded-full border transition-all ${
+            isMirrored
+              ? 'bg-cyber-green/20 border-cyber-green text-cyber-green'
+              : 'bg-gray-900 border-gray-700 text-gray-400 hover:text-white'
+          }`}
+          title="Toggle mirror horizontal flip"
+        >
+          <FlipHorizontal className="w-4 h-4" />
         </button>
 
         <div className="hidden sm:block h-5 w-[1px] bg-cyber-green/30" />
