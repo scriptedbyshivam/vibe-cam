@@ -1,13 +1,15 @@
 
 import React from 'react';
-import { Maximize } from 'lucide-react';
+import { Maximize, Camera } from 'lucide-react';
 
 interface ControlsBarProps {
   isEditing: boolean;
+  onSwitchCamera: () => void;
 }
 
 export const ControlsBar: React.FC<ControlsBarProps> = ({
-  isEditing
+  isEditing,
+  onSwitchCamera
 }) => {
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
@@ -31,6 +33,17 @@ export const ControlsBar: React.FC<ControlsBarProps> = ({
             {isEditing ? 'EDITING...' : 'READY'}
           </span>
         </div>
+
+        <div className="hidden sm:block h-5 w-[1px] bg-cyber-green/30" />
+
+        {/* Camera Switch Button */}
+        <button
+          onClick={onSwitchCamera}
+          className="p-2 text-gray-300 transition-all bg-gray-900 border border-gray-700 rounded-full hover:bg-gray-800 hover:border-cyber-green hover:text-cyber-green"
+          title="Switch front / rear camera"
+        >
+          <Camera className="w-4 h-4" />
+        </button>
 
         <div className="hidden sm:block h-5 w-[1px] bg-cyber-green/30" />
 
