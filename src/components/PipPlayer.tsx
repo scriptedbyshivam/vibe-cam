@@ -24,6 +24,7 @@ export const PipPlayer: React.FC<PipPlayerProps> = ({
 }) => {
   const isPlaying = state === 'PLAYING';
   const isEditing = state === 'EDITING';
+  const isFullscreen = isPlaying && takeoverMode === 'fullscreen';
 
   // Hide player when in standby state
   if (!isPlaying && !isEditing) {
@@ -36,10 +37,24 @@ export const PipPlayer: React.FC<PipPlayerProps> = ({
   }
 
   return (
-    <div className="absolute top-4 right-4 w-52 h-36 md:w-64 md:h-44 bg-[#05080e]/90 border border-cyber-green/80 backdrop-blur-md rounded-sm z-20 flex flex-col overflow-hidden font-mono">
+    <div
+      className={`absolute transition-all duration-300 ease-out overflow-hidden font-mono ${
+        isFullscreen
+          ? 'inset-0 w-screen h-screen z-40 bg-black flex flex-col border-none shadow-none rounded-none'
+          : isPlaying
+          ? 'top-4 right-4 bottom-20 w-[42%] max-w-lg bg-black border-2 border-cyber-green shadow-2xl shadow-cyber-green/40 rounded-sm flex flex-col z-20'
+          : 'top-4 right-4 w-52 h-36 md:w-64 md:h-44 bg-[#05080e]/90 border border-cyber-green/80 backdrop-blur-md rounded-sm z-20 flex flex-col'
+      }`}
+    >
 
       {/* Header */}
-      <div className="flex items-center justify-between px-2.5 py-1 text-[10px] text-cyber-green bg-black/80 border-b border-cyber-green/30">
+      <div
+        className={`flex items-center justify-between px-2.5 py-1 text-[10px] text-cyber-green z-30 select-none ${
+          isFullscreen
+            ? 'absolute top-3 right-4 bg-black/70 backdrop-blur-md rounded border border-cyber-green/40 opacity-50 hover:opacity-100 transition-opacity gap-3'
+            : 'bg-black/80 border-b border-cyber-green/30 flex-shrink-0'
+        }`}
+      >
         <span className="font-bold flex items-center gap-1.5">
           <span
             className={`w-1.5 h-1.5 rounded-full ${
@@ -48,7 +63,11 @@ export const PipPlayer: React.FC<PipPlayerProps> = ({
                 : 'bg-amber-400 animate-pulse'
             }`}
           />
-          {isPlaying ? 'EDIT PLAYBACK' : 'EDITING...'}
+          {isPlaying
+            ? isFullscreen
+              ? 'STREAM EDIT LIVE'
+              : 'EDIT PLAYBACK'
+            : 'EDITING...'}
         </span>
       </div>
 
@@ -100,7 +119,9 @@ export const PipPlayer: React.FC<PipPlayerProps> = ({
         {/* Video Canvas */}
         <canvas
           ref={editCanvasRef}
-          className={`w-full h-full object-contain transition-opacity duration-300 ${
+          className={`w-full h-full ${
+            isFullscreen ? 'object-cover' : 'object-contain'
+          } transition-opacity duration-300 ${
             isPlaying
               ? 'opacity-100 block'
               : 'opacity-0 pointer-events-none hidden'
