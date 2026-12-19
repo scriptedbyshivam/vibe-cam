@@ -1,6 +1,12 @@
 
 import React from 'react';
-import { X, Music, Sparkles } from 'lucide-react';
+import {
+  X,
+  Music,
+  Sparkles,
+  Volume2
+} from 'lucide-react';
+
 import { PhonkTrackId } from '../types';
 import { PHONK_TRACKS } from '../services/phonkAudioEngine';
 
@@ -9,13 +15,17 @@ interface SoundboardModalProps {
   onClose: () => void;
   selectedTrack: PhonkTrackId;
   onSelectTrack: (track: PhonkTrackId) => void;
+  volume: number;
+  onVolumeChange: (vol: number) => void;
 }
 
 export const SoundboardModal: React.FC<SoundboardModalProps> = ({
   isOpen,
   onClose,
   selectedTrack,
-  onSelectTrack
+  onSelectTrack,
+  volume,
+  onVolumeChange
 }) => {
   if (!isOpen) return null;
 
@@ -46,7 +56,33 @@ export const SoundboardModal: React.FC<SoundboardModalProps> = ({
 
         </div>
 
-        {/* Track Selection */}
+        {/* Master Volume Slider */}
+        <div className="flex items-center gap-3 bg-cyber-dark/80 p-2.5 rounded border border-cyber-green/20">
+
+          <Volume2 className="w-4 h-4 text-cyber-cyan" />
+
+          <span className="text-xs text-gray-300 whitespace-nowrap">
+            AUDIO VOLUME:
+          </span>
+
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.05"
+            value={volume}
+            onChange={(e) => onVolumeChange(parseFloat(e.target.value))}
+            className="flex-1 accent-cyber-green cursor-pointer h-1.5 bg-gray-700 rounded-lg"
+            aria-label="Master audio volume"
+          />
+
+          <span className="w-10 text-xs font-bold text-right text-cyber-green">
+            {Math.round(volume * 100)}%
+          </span>
+
+        </div>
+
+        {/* Soundtrack Presets */}
         <div className="flex flex-col gap-2">
 
           <span className="text-xs text-gray-400 font-bold uppercase tracking-wider flex items-center gap-1.5">
