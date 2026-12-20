@@ -38,6 +38,7 @@ export const App: React.FC = () => {
 
   // Edit Playback configuration
   const streamTakeoverMode: 'pip' | 'fullscreen' = 'fullscreen';
+  const autoCyclePresets = true;
 
   // Vision State
   const defaultFace: FaceData = {
@@ -164,6 +165,17 @@ export const App: React.FC = () => {
           if (activeReplayFramesRef.current) {
             frameBuffer.releaseClip(activeReplayFramesRef.current);
             activeReplayFramesRef.current = null;
+          }
+
+          // Auto-cycle to next preset if enabled (so the experience stays dynamic)
+          if (autoCyclePresets) {
+            const cycleOrder: EditPresetId[] = ['ghost_trail_impact', 'dark_manga_strobe', 'sigma_hard_snaps'];
+            const cur = selectedPreset;
+            const curIdx = cycleOrder.indexOf(cur);
+            const nextIdx = (curIdx + 1) % cycleOrder.length;
+            const nextPreset = cycleOrder[nextIdx];
+            handleSelectPreset(nextPreset);
+            console.log(`[ConfidenceBooster] Auto-cycled to next preset: ${nextPreset}`);
           }
         };
 
