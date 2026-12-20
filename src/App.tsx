@@ -223,6 +223,11 @@ export const App: React.FC = () => {
                   y: (currentFace.leftEye.y + currentFace.rightEye.y) / 2
                 }
               : undefined,
+            onDropImpact: () => {
+              if ('vibrate' in navigator) {
+                navigator.vibrate([100, 50, 150]);
+              }
+            },
             onComplete: handlePlaybackComplete
           });
         });
