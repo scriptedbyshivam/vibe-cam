@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Camera, Zap } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -66,6 +66,17 @@ export const App: React.FC = () => {
 
   const animFrameRef = useRef<number | null>(null);
 
+  // Stable state ref so callbacks never re-trigger or get cancelled by frame-by-frame re-renders
+  const stateRef = useRef({
+    faceData: defaultFace,
+    isMirrored,
+    selectedTrack,
+    selectedPreset
+  });
+  useEffect(() => {
+    stateRef.current = { faceData: faceDataRef.current, isMirrored, selectedTrack, selectedPreset };
+  });
+
   // Preload audio files on mount & listen to clip recorder state changes
   useEffect(() => {
     phonkAudio.preloadTomadaAudio();
@@ -94,7 +105,7 @@ export const App: React.FC = () => {
   // Step 1: Action Trigger (Drink sip, glasses adjust, or SPACEBAR)
   // Present-Clips Editing: Starts recording user's present action from this moment onwards!
   // Shows EDITING... for 1.8s while user performs the action, then EXPANDS and PLAYS live edit!
-  const triggerAction = (actionType: 'drink' | 'glasses' | 'manual') => {
+  const triggerAction = useCallback((actionType: 'drink' | 'glasses' | 'manual') => {
     if (pipStateRef.current !== 'STANDBY') return;
 
     // Wait until camera buffer is ready
@@ -170,7 +181,7 @@ export const App: React.FC = () => {
           // Auto-cycle to next preset if enabled (so the experience stays dynamic)
           if (autoCyclePresets) {
             const cycleOrder: EditPresetId[] = ['ghost_trail_impact', 'dark_manga_strobe', 'sigma_hard_snaps'];
-            const cur = selectedPreset;
+            const cur = stateRef.current.selectedPreset;
             const curIdx = cycleOrder.indexOf(cur);
             const nextIdx = (curIdx + 1) % cycleOrder.length;
             const nextPreset = cycleOrder[nextIdx];
@@ -181,7 +192,7 @@ export const App: React.FC = () => {
 
         // Start viral audio playback and obtain sample-accurate audio clock timestamp and duration
         phonkAudio.playEditSequence(
-          selectedTrack,
+          stateRef.current.selectedTrack,
           () => {
             confetti({
               particleCount: 50,
@@ -193,12 +204,12 @@ export const App: React.FC = () => {
           handlePlaybackComplete
         ).then(({ startTime: audioStartTime, durationMs }) => {
           // Start the visual edit renderer locked to the exact audio clock and full track duration!
-          const currentFace = faceDataRef.current;
-          const currentMirrored = isMirrored;
+          const currentFace = stateRef.current.faceData;
+          const currentMirrored = stateRef.current.isMirrored;
 
           sigmaEditRenderer.startEdit({
             canvas: targetCanvas!,
-            preset: selectedPreset,
+            preset: stateRef.current.selectedPreset,
             startTime: audioStartTime,
             durationMs,
             sessionStartTime,
@@ -207,8 +218,8 @@ export const App: React.FC = () => {
               frameBuffer.getPostTriggerMoments(sessionStartTime, nowTimestamp),
             getSessionFrames: () => frameBuffer.getSessionFrames(),
             getCurrentEyeCenter: () => {
-              const f = faceDataRef.current;
-              const m = isMirrored;
+              const f = stateRef.current.faceData;
+              const m = stateRef.current.isMirrored;
               if (!f.detected) return undefined;
               return {
                 x: m ? 1 - f.noseBridge.x : f.noseBridge.x,
@@ -233,7 +244,7 @@ export const App: React.FC = () => {
         });
       }, 50);
     }, 200); // 200ms quick target lock transition
-  };
+  }, []);
 
   // Main Camera & AI Loop (Runs continuously, unthrottled in background tabs and minimized windows!)
   useEffect(() => {
@@ -447,7 +458,7 @@ export const App: React.FC = () => {
   };
 
   // Preset selector
-  const handleSelectPreset = (preset: EditPresetId) => {
+  const handleSelectPreset = useCallback((preset: EditPresetId) => {
     setSelectedPreset(preset);
     if (preset === 'ghost_trail_impact' || preset === 'parallax_dual_speed') {
       setSelectedTrack('montagem_tomada');
@@ -459,7 +470,7 @@ export const App: React.FC = () => {
       setSelectedTrack('marlon_mogged');
       phonkAudio.preloadMoggedAudio();
     }
-  };
+  }, []);
 
   // Download Clip in Universal MP4 Format
   const handleDownloadClip = async () => {
