@@ -83,7 +83,7 @@ body {
 }
 
 /* ============================================================
-   COMMIT 3 — 60 FPS Status Badge  ⬅ NEW IN THIS COMMIT
+   COMMIT 3 — 60 FPS Status Badge
    ============================================================ */
 
 .fps-badge {
@@ -120,4 +120,82 @@ body {
 @keyframes progressBar {
   0% { width: 0%; }
   100% { width: 100%; }
+}
+
+/* ============================================================
+   COMMIT 4 — Camera Welcome Screen  ⬅ NEW IN THIS COMMIT
+   ============================================================ */
+
+.welcome-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  background-color: rgba(5, 7, 10, 0.92);
+  backdrop-filter: blur(4px);
+}
+
+.welcome-title {
+  font-size: clamp(2rem, 6vw, 3.5rem);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.welcome-subtitle {
+  margin-top: 12px;
+  font-size: 13px;
+  letter-spacing: 0.4em;
+  text-transform: uppercase;
+  color: #00f0ff;
+}
+
+.welcome-status {
+  margin-top: 24px;
+  max-width: 480px;
+  font-size: 12px;
+  line-height: 1.8;
+  letter-spacing: 0.15em;
+  color: rgba(0, 255, 102, 0.7);
+}
+
+.welcome-btn {
+  margin-top: 40px;
+  padding: 14px 44px;
+  border: 1px solid #00ff66;
+  background: rgba(0, 255, 102, 0.08);
+  color: #00ff66;
+  font-family: inherit;
+  font-size: 15px;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background 0.2s ease, box-shadow 0.2s ease, transform 0.1s ease;
+}
+
+.welcome-btn:hover {
+  background: rgba(0, 255, 102, 0.18);
+  box-shadow: 0 0 20px rgba(0, 255, 102, 0.4);
+}
+
+.welcome-btn:active {
+  transform: scale(0.97);
+}
+
+.welcome-loader {
+  margin-top: 32px;
+  height: 2px;
+  width: 220px;
+  overflow: hidden;
+  background: rgba(0, 255, 102, 0.15);
+}
+
+.welcome-loader-bar {
+  height: 100%;
+  background: #00ff66;
+  box-shadow: 0 0 8px rgba(0, 255, 102, 0.8);
+  animation: progressBar 2s linear infinite;
 }
