@@ -1,43 +1,51 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { Camera, Zap } from 'lucide-react';
-import confetti from 'canvas-confetti';
+import React, { useEffect, useRef, useState, useCallback } from "react";
+import { Camera, Zap } from "lucide-react";
+import confetti from "canvas-confetti";
 
-import { TriggerMode, FaceData, PhonkTrackId, FrameRecord, EditPresetId } from './types';
-import { cameraManager } from './services/cameraManager';
-import { frameBuffer } from './services/frameBuffer';
-import { visionDetector } from './services/visionDetector';
-import { phonkAudio } from './services/phonkAudioEngine';
-import { sigmaEditRenderer } from './services/sigmaEditRenderer';
-import { clipRecorder } from './services/clipRecorder';
-import { draw3dTargetCube } from './services/cube3dRenderer';
-import { unthrottledDriver } from './services/unthrottledDriver';
-import { mobileDetector } from './services/mobileDetector';
+import {
+  TriggerMode,
+  FaceData,
+  PhonkTrackId,
+  FrameRecord,
+  EditPresetId,
+} from "./types";
+import { cameraManager } from "./services/cameraManager";
+import { frameBuffer } from "./services/frameBuffer";
+import { visionDetector } from "./services/visionDetector";
+import { phonkAudio } from "./services/phonkAudioEngine";
+import { sigmaEditRenderer } from "./services/sigmaEditRenderer";
+import { clipRecorder } from "./services/clipRecorder";
+import { draw3dTargetCube } from "./services/cube3dRenderer";
+import { unthrottledDriver } from "./services/unthrottledDriver";
+import { mobileDetector } from "./services/mobileDetector";
 
-import { PipPlayer, PipState } from './components/PipPlayer';
-import { ControlsBar } from './components/ControlsBar';
-import { SoundboardModal } from './components/SoundboardModal';
+import { PipPlayer, PipState } from "./components/PipPlayer";
+import { ControlsBar } from "./components/ControlsBar";
+import { SoundboardModal } from "./components/SoundboardModal";
 
 export const App: React.FC = () => {
   // Application & PIP States
-  const [pipState, setPipState] = useState<PipState>('STANDBY');
-  const pipStateRef = useRef<PipState>('STANDBY');
+  const [pipState, setPipState] = useState<PipState>("STANDBY");
+  const pipStateRef = useRef<PipState>("STANDBY");
 
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [isMirrored, setIsMirrored] = useState(true);
-  const [triggerMode, setTriggerMode] = useState<TriggerMode>('both');
-  const [selectedPreset, setSelectedPreset] = useState<EditPresetId>('ghost_trail_impact');
+  const [triggerMode, setTriggerMode] = useState<TriggerMode>("both");
+  const [selectedPreset, setSelectedPreset] =
+    useState<EditPresetId>("ghost_trail_impact");
   const [sensitivity, setSensitivity] = useState(1.0);
 
   // Audio State
   const [soundMuted, setSoundMuted] = useState(false);
-  const [selectedTrack, setSelectedTrack] = useState<PhonkTrackId>('montagem_tomada');
+  const [selectedTrack, setSelectedTrack] =
+    useState<PhonkTrackId>("montagem_tomada");
   const [isSoundboardOpen, setIsSoundboardOpen] = useState(false);
   const [hasDownloadableClip, setHasDownloadableClip] = useState(false);
   const [isConvertingMp4, setIsConvertingMp4] = useState(false);
 
   // Edit Playback configuration
-  const streamTakeoverMode: 'pip' | 'fullscreen' = 'fullscreen';
+  const streamTakeoverMode: "pip" | "fullscreen" = "fullscreen";
   const autoCyclePresets = true;
 
   // Vision State
@@ -51,7 +59,7 @@ export const App: React.FC = () => {
     noseBridge: { x: 0.5, y: 0.45 },
     leftEye: { x: 0.4, y: 0.4 },
     rightEye: { x: 0.6, y: 0.4 },
-    confidence: 0
+    confidence: 0,
   };
   const faceDataRef = useRef<FaceData>(defaultFace);
 
@@ -71,10 +79,15 @@ export const App: React.FC = () => {
     faceData: defaultFace,
     isMirrored,
     selectedTrack,
-    selectedPreset
+    selectedPreset,
   });
   useEffect(() => {
-    stateRef.current = { faceData: faceDataRef.current, isMirrored, selectedTrack, selectedPreset };
+    stateRef.current = {
+      faceData: faceDataRef.current,
+      isMirrored,
+      selectedTrack,
+      selectedPreset,
+    };
   });
 
   // Preload audio files on mount & listen to clip recorder state changes
@@ -97,154 +110,179 @@ export const App: React.FC = () => {
         liveCanvas.height = window.innerHeight;
       }
     };
-    window.addEventListener('resize', handleResize);
+    window.addEventListener("resize", handleResize);
     handleResize();
-    return () => window.removeEventListener('resize', handleResize);
+    return () => window.removeEventListener("resize", handleResize);
   }, []);
 
   // Step 1: Action Trigger (Drink sip, glasses adjust, or SPACEBAR)
   // Present-Clips Editing: Starts recording user's present action from this moment onwards!
   // Shows EDITING... for 1.8s while user performs the action, then EXPANDS and PLAYS live edit!
-  const triggerAction = useCallback((actionType: 'drink' | 'glasses' | 'manual') => {
-    if (pipStateRef.current !== 'STANDBY') return;
+  const triggerAction = useCallback(
+    (actionType: "drink" | "glasses" | "manual") => {
+      if (pipStateRef.current !== "STANDBY") return;
 
-    // Wait until camera buffer is ready
-    if (frameBuffer.getFrameCount() < 5) {
-      console.warn('Frame buffer is still warming up, please wait a moment...');
-      return;
-    }
+      // Wait until camera buffer is ready
+      if (frameBuffer.getFrameCount() < 5) {
+        console.warn(
+          "Frame buffer is still warming up, please wait a moment...",
+        );
+        return;
+      }
 
-    // Grab a rich, high-density pre-roll clip of the physical action (3500ms ~105 frames)
-    // This provides buttery-smooth, unlagged frame-by-frame slo-mo replay for sigma_hard_snaps and ghost_trail_impact
-    const actionClip = frameBuffer.getReplayClip(3500);
-    activeReplayFramesRef.current = actionClip;
+      // Grab a rich, high-density pre-roll clip of the physical action (3500ms ~105 frames)
+      // This provides buttery-smooth, unlagged frame-by-frame slo-mo replay for sigma_hard_snaps and ghost_trail_impact
+      const actionClip = frameBuffer.getReplayClip(3500);
+      activeReplayFramesRef.current = actionClip;
 
-    // Start live progressive recording session starting right now (from trigger moment onwards)!
-    frameBuffer.stopLiveSession();
-    frameBuffer.startLiveSession(0); // 0 pre-roll: Live session strictly records footage AFTER trigger
-    const sessionStartTime = frameBuffer.getSessionStartTimestamp();
+      // Start live progressive recording session starting right now (from trigger moment onwards)!
+      frameBuffer.stopLiveSession();
+      frameBuffer.startLiveSession(0); // 0 pre-roll: Live session strictly records footage AFTER trigger
+      const sessionStartTime = frameBuffer.getSessionStartTimestamp();
 
-    // Lock PIP state into EDITING for a quick 200ms target lock
-    pipStateRef.current = 'EDITING';
-    setPipState('EDITING');
+      // Lock PIP state into EDITING for a quick 200ms target lock
+      pipStateRef.current = "EDITING";
+      setPipState("EDITING");
 
-    console.log(`[ConfidenceBooster] Action triggered (${actionType.toUpperCase()})! Pre-roll action clip: ${actionClip.length} frames.`);
+      console.log(
+        `[ConfidenceBooster] Action triggered (${actionType.toUpperCase()})! Pre-roll action clip: ${actionClip.length} frames.`,
+      );
 
-    // Fast 200ms punchy transition to PLAYING
-    window.setTimeout(() => {
-      pipStateRef.current = 'PLAYING';
-      setPipState('PLAYING');
-
-      // Brief tick to ensure DOM canvas is ready and sized
+      // Fast 200ms punchy transition to PLAYING
       window.setTimeout(() => {
-        const targetCanvas = editCanvasRef.current;
+        pipStateRef.current = "PLAYING";
+        setPipState("PLAYING");
 
-        if (!targetCanvas || frameBuffer.getFrameCount() === 0) {
-          console.warn('Canvas or camera frames not available, returning to standby');
-          frameBuffer.stopLiveSession();
-          pipStateRef.current = 'STANDBY';
-          setPipState('STANDBY');
-          return;
-        }
+        // Brief tick to ensure DOM canvas is ready and sized
+        window.setTimeout(() => {
+          const targetCanvas = editCanvasRef.current;
 
-        if (streamTakeoverMode === 'fullscreen') {
-          targetCanvas.width = window.innerWidth;
-          targetCanvas.height = window.innerHeight;
-        } else {
-          targetCanvas.width = 640;
-          targetCanvas.height = 640;
-        }
-
-        // Start video recording for 1-click download
-        clipRecorder.startRecording(targetCanvas, phonkAudio.getAudioStream());
-
-        let completed = false;
-        const handlePlaybackComplete = () => {
-          if (completed) return;
-          completed = true;
-
-          // Playback finished -> Reset PIP box back to standby!
-          clipRecorder.stopRecording();
-          setHasDownloadableClip(true);
-          phonkAudio.stop();
-          visionDetector.resetCooldown();
-          pipStateRef.current = 'STANDBY';
-          setPipState('STANDBY');
-
-          // Free GPU memory safely
-          frameBuffer.stopLiveSession();
-          if (activeReplayFramesRef.current) {
-            frameBuffer.releaseClip(activeReplayFramesRef.current);
-            activeReplayFramesRef.current = null;
+          if (!targetCanvas || frameBuffer.getFrameCount() === 0) {
+            console.warn(
+              "Canvas or camera frames not available, returning to standby",
+            );
+            frameBuffer.stopLiveSession();
+            pipStateRef.current = "STANDBY";
+            setPipState("STANDBY");
+            return;
           }
 
-          // Auto-cycle to next preset if enabled (so the experience stays dynamic)
-          if (autoCyclePresets) {
-            const cycleOrder: EditPresetId[] = ['ghost_trail_impact', 'dark_manga_strobe', 'sigma_hard_snaps'];
-            const cur = stateRef.current.selectedPreset;
-            const curIdx = cycleOrder.indexOf(cur);
-            const nextIdx = (curIdx + 1) % cycleOrder.length;
-            const nextPreset = cycleOrder[nextIdx];
-            handleSelectPreset(nextPreset);
-            console.log(`[ConfidenceBooster] Auto-cycled to next preset: ${nextPreset}`);
+          if (streamTakeoverMode === "fullscreen") {
+            targetCanvas.width = window.innerWidth;
+            targetCanvas.height = window.innerHeight;
+          } else {
+            targetCanvas.width = 640;
+            targetCanvas.height = 640;
           }
-        };
 
-        // Start viral audio playback and obtain sample-accurate audio clock timestamp and duration
-        phonkAudio.playEditSequence(
-          stateRef.current.selectedTrack,
-          () => {
-            confetti({
-              particleCount: 50,
-              spread: 90,
-              origin: { x: 0.8, y: 0.5 },
-              colors: ['#00ff66', '#ff0055', '#00f0ff', '#ffe600']
+          // Start video recording for 1-click download
+          clipRecorder.startRecording(
+            targetCanvas,
+            phonkAudio.getAudioStream(),
+          );
+
+          let completed = false;
+          const handlePlaybackComplete = () => {
+            if (completed) return;
+            completed = true;
+
+            // Playback finished -> Reset PIP box back to standby!
+            clipRecorder.stopRecording();
+            setHasDownloadableClip(true);
+            phonkAudio.stop();
+            visionDetector.resetCooldown();
+            pipStateRef.current = "STANDBY";
+            setPipState("STANDBY");
+
+            // Free GPU memory safely
+            frameBuffer.stopLiveSession();
+            if (activeReplayFramesRef.current) {
+              frameBuffer.releaseClip(activeReplayFramesRef.current);
+              activeReplayFramesRef.current = null;
+            }
+
+            // Auto-cycle to next preset if enabled (so the experience stays dynamic)
+            if (autoCyclePresets) {
+              const cycleOrder: EditPresetId[] = [
+                "ghost_trail_impact",
+                "dark_manga_strobe",
+                "sigma_hard_snaps",
+              ];
+              const cur = stateRef.current.selectedPreset;
+              const curIdx = cycleOrder.indexOf(cur);
+              const nextIdx = (curIdx + 1) % cycleOrder.length;
+              const nextPreset = cycleOrder[nextIdx];
+              handleSelectPreset(nextPreset);
+              console.log(
+                `[ConfidenceBooster] Auto-cycled to next preset: ${nextPreset}`,
+              );
+            }
+          };
+
+          // Start viral audio playback and obtain sample-accurate audio clock timestamp and duration
+          phonkAudio
+            .playEditSequence(
+              stateRef.current.selectedTrack,
+              () => {
+                confetti({
+                  particleCount: 50,
+                  spread: 90,
+                  origin: { x: 0.8, y: 0.5 },
+                  colors: ["#00ff66", "#ff0055", "#00f0ff", "#ffe600"],
+                });
+              },
+              handlePlaybackComplete,
+            )
+            .then(({ startTime: audioStartTime, durationMs }) => {
+              // Start the visual edit renderer locked to the exact audio clock and full track duration!
+              const currentFace = stateRef.current.faceData;
+              const currentMirrored = stateRef.current.isMirrored;
+
+              sigmaEditRenderer.startEdit({
+                canvas: targetCanvas!,
+                preset: stateRef.current.selectedPreset,
+                startTime: audioStartTime,
+                durationMs,
+                sessionStartTime,
+                actionFrames: actionClip,
+                getPostTriggerMoments: (nowTimestamp: number) =>
+                  frameBuffer.getPostTriggerMoments(
+                    sessionStartTime,
+                    nowTimestamp,
+                  ),
+                getSessionFrames: () => frameBuffer.getSessionFrames(),
+                getCurrentEyeCenter: () => {
+                  const f = stateRef.current.faceData;
+                  const m = stateRef.current.isMirrored;
+                  if (!f.detected) return undefined;
+                  return {
+                    x: m ? 1 - f.noseBridge.x : f.noseBridge.x,
+                    y: (f.leftEye.y + f.rightEye.y) / 2,
+                  };
+                },
+                actionType,
+                isMirrored: currentMirrored,
+                eyeCenter: currentFace.detected
+                  ? {
+                      x: currentMirrored
+                        ? 1 - currentFace.noseBridge.x
+                        : currentFace.noseBridge.x,
+                      y: (currentFace.leftEye.y + currentFace.rightEye.y) / 2,
+                    }
+                  : undefined,
+                onDropImpact: () => {
+                  if ("vibrate" in navigator) {
+                    navigator.vibrate([100, 50, 150]);
+                  }
+                },
+                onComplete: handlePlaybackComplete,
+              });
             });
-          },
-          handlePlaybackComplete
-        ).then(({ startTime: audioStartTime, durationMs }) => {
-          // Start the visual edit renderer locked to the exact audio clock and full track duration!
-          const currentFace = stateRef.current.faceData;
-          const currentMirrored = stateRef.current.isMirrored;
-
-          sigmaEditRenderer.startEdit({
-            canvas: targetCanvas!,
-            preset: stateRef.current.selectedPreset,
-            startTime: audioStartTime,
-            durationMs,
-            sessionStartTime,
-            actionFrames: actionClip,
-            getPostTriggerMoments: (nowTimestamp: number) =>
-              frameBuffer.getPostTriggerMoments(sessionStartTime, nowTimestamp),
-            getSessionFrames: () => frameBuffer.getSessionFrames(),
-            getCurrentEyeCenter: () => {
-              const f = stateRef.current.faceData;
-              const m = stateRef.current.isMirrored;
-              if (!f.detected) return undefined;
-              return {
-                x: m ? 1 - f.noseBridge.x : f.noseBridge.x,
-                y: (f.leftEye.y + f.rightEye.y) / 2
-              };
-            },
-            actionType,
-            isMirrored: currentMirrored,
-            eyeCenter: currentFace.detected
-              ? {
-                  x: currentMirrored ? 1 - currentFace.noseBridge.x : currentFace.noseBridge.x,
-                  y: (currentFace.leftEye.y + currentFace.rightEye.y) / 2
-                }
-              : undefined,
-            onDropImpact: () => {
-              if ('vibrate' in navigator) {
-                navigator.vibrate([100, 50, 150]);
-              }
-            },
-            onComplete: handlePlaybackComplete
-          });
-        });
-      }, 50);
-    }, 200); // 200ms quick target lock transition
-  }, []);
+        }, 50);
+      }, 200); // 200ms quick target lock transition
+    },
+    [],
+  );
 
   // Main Camera & AI Loop (Runs continuously, unthrottled in background tabs and minimized windows!)
   useEffect(() => {
@@ -285,7 +323,7 @@ export const App: React.FC = () => {
             faceDataRef.current = result.face;
 
             // Trigger action if detected while in STANDBY
-            if (result.triggeredAction && pipStateRef.current === 'STANDBY') {
+            if (result.triggeredAction && pipStateRef.current === "STANDBY") {
               triggerAction(result.triggeredAction);
             }
           }
@@ -296,7 +334,7 @@ export const App: React.FC = () => {
           if (liveCanvas) {
             const cw = liveCanvas.width || window.innerWidth;
             const ch = liveCanvas.height || window.innerHeight;
-            const ctx = liveCtxRef.current || liveCanvas.getContext('2d');
+            const ctx = liveCtxRef.current || liveCanvas.getContext("2d");
             if (ctx) {
               if (!liveCtxRef.current) liveCtxRef.current = ctx;
               ctx.save();
@@ -312,8 +350,10 @@ export const App: React.FC = () => {
               let sy = (vh - sh) / 2;
 
               if (currentFace.detected) {
-                const rawFaceX = (currentFace.leftEye.x + currentFace.rightEye.x) / 2;
-                const rawFaceY = (currentFace.leftEye.y + currentFace.rightEye.y) / 2;
+                const rawFaceX =
+                  (currentFace.leftEye.x + currentFace.rightEye.x) / 2;
+                const rawFaceY =
+                  (currentFace.leftEye.y + currentFace.rightEye.y) / 2;
                 const facePixelX = rawFaceX * vw;
                 const facePixelY = rawFaceY * vh;
 
@@ -335,14 +375,23 @@ export const App: React.FC = () => {
                 ctx.drawImage(video, sx, sy, sw, sh, 0, 0, cw, ch);
               }
 
-              ctx.fillStyle = 'rgba(0, 255, 102, 0.02)';
+              ctx.fillStyle = "rgba(0, 255, 102, 0.02)";
               ctx.fillRect(0, 0, cw, ch);
               ctx.restore();
 
               // Draw 3D Target Cube accurately aligned to canvas coordinates!
               if (currentFace.detected) {
                 draw3dTargetCube(ctx, currentFace, cw, ch, isMirrored, {
-                  sx, sy, sw, sh, dx: 0, dy: 0, dw: cw, dh: ch, vw, vh
+                  sx,
+                  sy,
+                  sw,
+                  sh,
+                  dx: 0,
+                  dy: 0,
+                  dw: cw,
+                  dh: ch,
+                  vw,
+                  vh,
                 });
               }
             }
@@ -362,7 +411,7 @@ export const App: React.FC = () => {
       try {
         await processLoop(now);
       } catch (err) {
-        console.error('[processLoop error]:', err);
+        console.error("[processLoop error]:", err);
       } finally {
         isProcessing = false;
       }
@@ -414,21 +463,23 @@ export const App: React.FC = () => {
 
       await visionDetector.initialize();
     } catch (err) {
-      console.error('Camera startup error:', err);
-      setCameraError('Webcam access was denied or not found. Please allow camera permissions to continue.');
+      console.error("Camera startup error:", err);
+      setCameraError(
+        "Webcam access was denied or not found. Please allow camera permissions to continue.",
+      );
     }
   };
 
   // Keyboard shortcut: SPACEBAR for instant trigger
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Space') {
+      if (e.code === "Space") {
         e.preventDefault();
-        triggerAction('manual');
+        triggerAction("manual");
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
   }, [triggerAction]);
 
   // Camera toggle
@@ -437,7 +488,7 @@ export const App: React.FC = () => {
       await cameraManager.toggleFacingMode();
       setIsMirrored(cameraManager.getIsMirrored());
     } catch (err) {
-      console.warn('Switch camera error:', err);
+      console.warn("Switch camera error:", err);
     }
   };
 
@@ -448,8 +499,8 @@ export const App: React.FC = () => {
     clipRecorder.stopRecording();
     setHasDownloadableClip(true);
     visionDetector.resetCooldown();
-    pipStateRef.current = 'STANDBY';
-    setPipState('STANDBY');
+    pipStateRef.current = "STANDBY";
+    setPipState("STANDBY");
     frameBuffer.stopLiveSession();
     if (activeReplayFramesRef.current) {
       frameBuffer.releaseClip(activeReplayFramesRef.current);
@@ -460,14 +511,14 @@ export const App: React.FC = () => {
   // Preset selector
   const handleSelectPreset = useCallback((preset: EditPresetId) => {
     setSelectedPreset(preset);
-    if (preset === 'ghost_trail_impact' || preset === 'parallax_dual_speed') {
-      setSelectedTrack('montagem_tomada');
+    if (preset === "ghost_trail_impact" || preset === "parallax_dual_speed") {
+      setSelectedTrack("montagem_tomada");
       phonkAudio.preloadTomadaAudio();
-    } else if (preset === 'dark_manga_strobe') {
-      setSelectedTrack('mogger');
+    } else if (preset === "dark_manga_strobe") {
+      setSelectedTrack("mogger");
       phonkAudio.preloadMoggerAudio();
     } else {
-      setSelectedTrack('marlon_mogged');
+      setSelectedTrack("marlon_mogged");
       phonkAudio.preloadMoggedAudio();
     }
   }, []);
@@ -475,9 +526,12 @@ export const App: React.FC = () => {
   // Download Clip in Universal MP4 Format
   const handleDownloadClip = async () => {
     let filename = `sigma_mog_edit_${Date.now()}.mp4`;
-    if (selectedPreset === 'ghost_trail_impact' || selectedPreset === 'parallax_dual_speed') {
+    if (
+      selectedPreset === "ghost_trail_impact" ||
+      selectedPreset === "parallax_dual_speed"
+    ) {
       filename = `ghost_trail_edit_${Date.now()}.mp4`;
-    } else if (selectedPreset === 'dark_manga_strobe') {
+    } else if (selectedPreset === "dark_manga_strobe") {
       filename = `dark_manga_edit_${Date.now()}.mp4`;
     }
     await clipRecorder.downloadLastClip(filename);
@@ -485,7 +539,6 @@ export const App: React.FC = () => {
 
   return (
     <div className="relative w-screen h-screen overflow-hidden font-mono text-white bg-black select-none">
-
       {/* WebRTC source video (fixed off-screen with non-zero dimensions to prevent Chrome from pausing background video decoding) */}
       <video
         ref={videoRef}
@@ -493,14 +546,14 @@ export const App: React.FC = () => {
         muted
         autoPlay
         style={{
-          position: 'fixed',
+          position: "fixed",
           top: 0,
           left: 0,
-          width: '4px',
-          height: '4px',
+          width: "4px",
+          height: "4px",
           opacity: 0.01,
-          pointerEvents: 'none',
-          zIndex: -9999
+          pointerEvents: "none",
+          zIndex: -9999,
         }}
       />
 
@@ -517,14 +570,17 @@ export const App: React.FC = () => {
                 CONFIDENCE BOOSTER AI
               </h1>
               <p className="mt-1 text-xs text-gray-400">
-                VIRAL PHONK WEBCAM &bull; 3D FACE TRACKING &bull; PRESENT ACTION RECORDING
+                VIRAL PHONK WEBCAM &bull; 3D FACE TRACKING &bull; PRESENT ACTION
+                RECORDING
               </p>
             </div>
 
             {cameraError ? (
               <div className="w-full p-3 text-xs text-left text-red-300 border border-red-500 rounded bg-red-950/60">
                 <p className="mb-1 font-bold">Camera Access Error:</p>
-                <p className="text-red-400 font-mono text-[11px] break-all">{cameraError}</p>
+                <p className="text-red-400 font-mono text-[11px] break-all">
+                  {cameraError}
+                </p>
                 <button
                   onClick={startCamera}
                   className="mt-3 w-full py-1.5 bg-red-600 hover:bg-red-500 text-white rounded text-xs font-bold transition-colors"
@@ -538,9 +594,20 @@ export const App: React.FC = () => {
                   <p className="text-cyber-green font-bold flex items-center gap-1.5">
                     <Zap className="w-3.5 h-3.5" /> HOW TO USE:
                   </p>
-                  <p>&bull; Take a sip of water/coffee, OR adjust your glasses.</p>
-                  <p>&bull; AI detects your gesture &bull; locks target &bull; triggers edit.</p>
-                  <p>&bull; Press <kbd className="px-1.5 py-0.5 bg-gray-800 text-cyber-green rounded text-[10px]">SPACE</kbd> anytime to force trigger manually.</p>
+                  <p>
+                    &bull; Take a sip of water/coffee, OR adjust your glasses.
+                  </p>
+                  <p>
+                    &bull; AI detects your gesture &bull; locks target &bull;
+                    triggers edit.
+                  </p>
+                  <p>
+                    &bull; Press{" "}
+                    <kbd className="px-1.5 py-0.5 bg-gray-800 text-cyber-green rounded text-[10px]">
+                      SPACE
+                    </kbd>{" "}
+                    anytime to force trigger manually.
+                  </p>
                 </div>
 
                 <button
@@ -602,7 +669,7 @@ export const App: React.FC = () => {
           onChangeTriggerMode={setTriggerMode}
           selectedPreset={selectedPreset}
           onChangePreset={handleSelectPreset}
-          onForceTrigger={() => triggerAction('manual')}
+          onForceTrigger={() => triggerAction("manual")}
           onDownloadClip={handleDownloadClip}
           hasDownloadableClip={hasDownloadableClip}
           isConverting={isConvertingMp4}
@@ -611,7 +678,7 @@ export const App: React.FC = () => {
             setSensitivity(v);
             visionDetector.setSensitivity(v);
           }}
-          isEditing={pipState !== 'STANDBY'}
+          isEditing={pipState !== "STANDBY"}
         />
       )}
 
@@ -624,7 +691,6 @@ export const App: React.FC = () => {
         volume={phonkAudio.getVolume()}
         onVolumeChange={(v) => phonkAudio.setVolume(v)}
       />
-
     </div>
   );
 };
