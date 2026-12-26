@@ -145,7 +145,7 @@ export const App: React.FC = () => {
       setPipState("EDITING");
 
       console.log(
-        `[ConfidenceBooster] Action triggered (${actionType.toUpperCase()})! Pre-roll action clip: ${actionClip.length} frames.`,
+        `[VibeCam] Action triggered (${actionType.toUpperCase()})! Pre-roll action clip: ${actionClip.length} frames.`,
       );
 
       // Fast 200ms punchy transition to PLAYING
@@ -214,7 +214,7 @@ export const App: React.FC = () => {
               const nextPreset = cycleOrder[nextIdx];
               handleSelectPreset(nextPreset);
               console.log(
-                `[ConfidenceBooster] Auto-cycled to next preset: ${nextPreset}`,
+                `[VibeCam] Auto-cycled to next preset: ${nextPreset}`,
               );
             }
           };
@@ -567,7 +567,7 @@ export const App: React.FC = () => {
 
             <div>
               <h1 className="text-2xl font-bold tracking-wider font-cyber text-cyber-green text-glow-green">
-                CONFIDENCE BOOSTER AI
+                VIBE CAM
               </h1>
               <p className="mt-1 text-xs text-gray-400">
                 VIRAL PHONK WEBCAM &bull; 3D FACE TRACKING &bull; PRESENT ACTION
@@ -634,7 +634,7 @@ export const App: React.FC = () => {
         <div className="absolute z-40 flex items-center gap-2 font-mono pointer-events-none top-4 left-4">
           <div className="px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-2 border bg-black/85 text-cyber-green border-cyber-green/60 shadow-lg shadow-cyber-green/20 backdrop-blur-md">
             <span className="w-2 h-2 rounded-full bg-cyber-green animate-ping" />
-            <span>CONFIDENCE CAM &bull; 60 FPS</span>
+            <span>VIBE CAM &bull; 60 FPS</span>
           </div>
         </div>
       )}
