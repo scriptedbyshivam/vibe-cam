@@ -11,10 +11,93 @@ import {
   Music,
   Eye,
   Coffee,
-  Layers,
   Loader2
 } from 'lucide-react';
 import { TriggerMode, EditPresetId } from '../types';
+
+const PRESET_OPTIONS: Array<{
+  id: EditPresetId;
+  label: string;
+  title: string;
+  activeClass: string;
+}> = [
+  {
+    id: 'ghost_trail_impact',
+    label: '👻 GHOST TRAILS',
+    title: 'Phonk Ghost-Trail & Beat Impact (Montagem Tomada)',
+    activeClass: 'bg-gradient-to-r from-cyan-500 to-blue-600 text-white font-bold shadow-md shadow-cyan-500/40',
+  },
+  {
+    id: 'sigma_hard_snaps',
+    label: '🗿 SIGMA SNAPS',
+    title: 'Sigma Hard Snaps & Wasted Mog (Marlon Mogged)',
+    activeClass: 'bg-gradient-to-r from-purple-600 to-pink-600 text-white font-bold shadow-md shadow-pink-500/40',
+  },
+  {
+    id: 'dark_manga_strobe',
+    label: '⚡ DARK MANGA',
+    title: 'Dark Manga Invert & Strobe Glitch (Mogger Phonk)',
+    activeClass: 'bg-gradient-to-r from-red-600 via-neutral-900 to-cyan-500 text-white font-bold shadow-md shadow-red-500/40 border border-red-500/40',
+  },
+  {
+    id: 'void_ghost_trails',
+    label: '🌑 VOID TRAILS',
+    title: 'Void Ghost Trails - Full Track Edit (Void Phonk)',
+    activeClass: 'bg-gradient-to-r from-indigo-500 to-slate-900 text-white font-bold shadow-md shadow-indigo-500/40 border border-indigo-400/40',
+  },
+  {
+    id: 'worth_it_snaps',
+    label: '💎 WORTH IT SNAPS',
+    title: 'Worth It Heartbeat Build & Snaps - Full Track Edit (Worth It Phonk)',
+    activeClass: 'bg-gradient-to-r from-amber-500 to-orange-600 text-white font-bold shadow-md shadow-amber-500/40',
+  },
+  {
+    id: 'bare_minimum_manga',
+    label: '🦴 BARE MINIMUM',
+    title: 'Bare Minimum Manga Invert - Full Track Edit (Bare Minimum Phonk)',
+    activeClass: 'bg-gradient-to-r from-zinc-200 via-zinc-500 to-zinc-900 text-white font-bold shadow-md shadow-zinc-500/40 border border-zinc-300/40',
+  },
+  {
+    id: 'metamorphosis_strobe',
+    label: '🦋 METAMORPHOSIS',
+    title: 'Metamorphosis Slow Burn & Strobe Drop - Full Track Edit (Metamorphosis)',
+    activeClass: 'bg-gradient-to-r from-fuchsia-600 via-purple-700 to-cyan-600 text-white font-bold shadow-md shadow-fuchsia-500/40',
+  },
+];
+
+const FORCE_DROP_CONFIG: Record<'ghost_trail_impact' | 'sigma_hard_snaps' | 'dark_manga_strobe' | 'void_ghost_trails' | 'worth_it_snaps' | 'bare_minimum_manga' | 'metamorphosis_strobe', { label: string; className: string }> = {
+  ghost_trail_impact: {
+    label: 'FORCE GHOST DROP',
+    className: 'bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white shadow-cyan-500/30',
+  },
+  sigma_hard_snaps: {
+    label: 'FORCE SIGMA DROP',
+    className: 'bg-gradient-to-r from-red-600 to-cyber-pink hover:from-red-500 hover:to-pink-500 text-white shadow-cyber-pink/40',
+  },
+  dark_manga_strobe: {
+    label: 'FORCE MANGA DROP',
+    className: 'bg-gradient-to-r from-red-600 to-zinc-900 hover:from-red-500 hover:to-zinc-800 text-white shadow-red-500/40 border border-red-500/30',
+  },
+  void_ghost_trails: {
+    label: 'FORCE VOID DROP',
+    className: 'bg-gradient-to-r from-indigo-500 to-slate-900 hover:from-indigo-400 hover:to-slate-800 text-white shadow-indigo-500/40 border border-indigo-400/30',
+  },
+  worth_it_snaps: {
+    label: 'FORCE WORTH IT DROP',
+    className: 'bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-white shadow-amber-500/40',
+  },
+  bare_minimum_manga: {
+    label: 'FORCE BARE DROP',
+    className: 'bg-gradient-to-r from-zinc-200 via-zinc-500 to-zinc-900 hover:from-zinc-100 hover:via-zinc-400 hover:to-zinc-800 text-white shadow-zinc-500/40 border border-zinc-300/40',
+  },
+  metamorphosis_strobe: {
+    label: 'FORCE METAMORPHOSIS',
+    className: 'bg-gradient-to-r from-fuchsia-600 via-purple-700 to-cyan-600 hover:from-fuchsia-500 hover:via-purple-600 hover:to-cyan-500 text-white shadow-fuchsia-500/40',
+  },
+};
+
+const normalizePreset = (preset: EditPresetId): keyof typeof FORCE_DROP_CONFIG =>
+  preset === 'parallax_dual_speed' ? 'ghost_trail_impact' : preset;
 
 interface ControlsBarProps {
   onSwitchCamera: () => void;
@@ -63,49 +146,30 @@ export const ControlsBar: React.FC<ControlsBarProps> = ({
     }
   };
 
+  const activePreset = normalizePreset(selectedPreset);
+  const forceDrop = FORCE_DROP_CONFIG[activePreset];
+
   return (
     <div className="fixed bottom-3 md:bottom-4 left-1/2 -translate-x-1/2 z-30 max-w-5xl w-[96%] md:w-auto">
       <div className="bg-[#0b0f17]/95 border border-cyber-green/40 backdrop-blur-lg px-2.5 py-2 md:px-5 md:py-2.5 rounded-2xl md:rounded-full shadow-2xl shadow-black/80 flex flex-wrap items-center justify-center gap-1.5 md:gap-3 text-white">
         
-        {/* Style Preset Selector */}
-        <div className="flex items-center bg-gray-900/90 p-0.5 rounded-full border border-gray-700 text-[11px] font-mono">
-          <button
-            onClick={() => onChangePreset('ghost_trail_impact')}
-            disabled={isEditing}
-            className={`px-3 py-1 rounded-full transition-all flex items-center gap-1.5 ${
-              selectedPreset === 'ghost_trail_impact' || selectedPreset === 'parallax_dual_speed'
-                ? 'bg-gradient-to-r from-cyan-500 to-blue-600 text-white font-bold shadow-md shadow-cyan-500/40'
-                : 'text-gray-400 hover:text-white'
-            }`}
-            title="Phonk Ghost-Trail & Beat Impact (Montagem Tomada)"
-          >
-            <Layers className="w-3.5 h-3.5 text-cyan-300" />
-            <span className="tracking-wide">👻 GHOST TRAILS</span>
-          </button>
-          <button
-            onClick={() => onChangePreset('sigma_hard_snaps')}
-            disabled={isEditing}
-            className={`px-3 py-1 rounded-full transition-all flex items-center gap-1.5 ${
-              selectedPreset === 'sigma_hard_snaps'
-                ? 'bg-gradient-to-r from-purple-600 to-pink-600 text-white font-bold shadow-md shadow-pink-500/40'
-                : 'text-gray-400 hover:text-white'
-            }`}
-            title="Sigma Hard Snaps & Wasted Mog (Marlon Mogged)"
-          >
-            <span>🗿 SIGMA SNAPS</span>
-          </button>
-          <button
-            onClick={() => onChangePreset('dark_manga_strobe')}
-            disabled={isEditing}
-            className={`px-3 py-1 rounded-full transition-all flex items-center gap-1.5 ${
-              selectedPreset === 'dark_manga_strobe'
-                ? 'bg-gradient-to-r from-red-600 via-neutral-900 to-cyan-500 text-white font-bold shadow-md shadow-red-500/40 border border-red-500/40'
-                : 'text-gray-400 hover:text-white'
-            }`}
-            title="Dark Manga Invert & Strobe Glitch (Mogger Phonk)"
-          >
-            <span>⚡ DARK MANGA</span>
-          </button>
+        {/* Style Preset Selector (7 presets, horizontal scroll strip) */}
+        <div className="flex items-center bg-gray-900/90 p-0.5 rounded-full border border-gray-700 text-[11px] font-mono overflow-x-auto max-w-[calc(100vw-2.5rem)] md:max-w-[560px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {PRESET_OPTIONS.map((opt) => (
+            <button
+              key={opt.id}
+              onClick={() => onChangePreset(opt.id)}
+              disabled={isEditing}
+              className={`shrink-0 whitespace-nowrap px-3 py-1 rounded-full transition-all flex items-center gap-1.5 ${
+                activePreset === opt.id
+                  ? opt.activeClass
+                  : 'text-gray-400 hover:text-white'
+              }`}
+              title={opt.title}
+            >
+              <span className="tracking-wide">{opt.label}</span>
+            </button>
+          ))}
         </div>
 
         <div className="hidden sm:block h-5 w-[1px] bg-cyber-green/30" />
@@ -114,23 +178,11 @@ export const ControlsBar: React.FC<ControlsBarProps> = ({
         <button
           onClick={onForceTrigger}
           disabled={isEditing}
-          className={`flex items-center gap-1.5 font-cyber font-bold text-xs md:text-sm px-3.5 py-1.5 rounded-full shadow-lg transition-all disabled:opacity-40 disabled:pointer-events-none ${
-            selectedPreset === 'dark_manga_strobe'
-              ? 'bg-gradient-to-r from-red-600 to-zinc-900 hover:from-red-500 hover:to-zinc-800 text-white shadow-red-500/40 border border-red-500/30'
-              : selectedPreset === 'ghost_trail_impact' || selectedPreset === 'parallax_dual_speed'
-              ? 'bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white shadow-cyan-500/30'
-              : 'bg-gradient-to-r from-red-600 to-cyber-pink hover:from-red-500 hover:to-pink-500 text-white shadow-cyber-pink/40'
-          } hover:scale-105 active:scale-95`}
+          className={`flex items-center gap-1.5 font-cyber font-bold text-xs md:text-sm px-3.5 py-1.5 rounded-full shadow-lg transition-all disabled:opacity-40 disabled:pointer-events-none ${forceDrop.className} hover:scale-105 active:scale-95`}
           title="Trigger edit immediately (Shortcut: SPACEBAR)"
         >
           <Zap className="w-4 h-4 text-yellow-300 fill-current animate-pulse" />
-          <span>
-            {selectedPreset === 'dark_manga_strobe'
-              ? 'FORCE MANGA DROP'
-              : selectedPreset === 'ghost_trail_impact' || selectedPreset === 'parallax_dual_speed'
-              ? 'FORCE GHOST DROP'
-              : 'FORCE SIGMA DROP'}
-          </span>
+          <span>{forceDrop.label}</span>
           <span className="hidden lg:inline text-[10px] bg-black/40 px-1.5 py-0.5 rounded font-mono font-normal">
             SPACE
           </span>

@@ -24,7 +24,7 @@ export const SoundboardModal: React.FC<SoundboardModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
-      <div className="bg-[#0b0f17] border border-cyber-green/50 rounded-md max-w-lg w-full p-5 shadow-2xl shadow-cyber-green/20 flex flex-col gap-4 text-white font-mono">
+      <div className="bg-[#0b0f17] border border-cyber-green/50 rounded-md max-w-lg w-full max-h-[88vh] overflow-hidden p-5 shadow-2xl shadow-cyber-green/20 flex flex-col gap-4 text-white font-mono">
         
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-cyber-green/30">
@@ -61,13 +61,13 @@ export const SoundboardModal: React.FC<SoundboardModalProps> = ({
         </div>
 
         {/* Soundtrack Presets */}
-        <div className="flex flex-col gap-2">
-          <span className="text-xs text-gray-400 font-bold uppercase tracking-wider flex items-center gap-1.5">
+        <div className="flex flex-col gap-2 min-h-0">
+          <span className="text-xs text-gray-400 font-bold uppercase tracking-wider flex items-center gap-1.5 shrink-0">
             <Sparkles className="w-3.5 h-3.5 text-cyber-pink" />
             SELECT EDIT SOUNDTRACK PRESET:
           </span>
 
-          <div className="grid grid-cols-1 gap-2">
+          <div className="grid grid-cols-1 gap-2 max-h-[46vh] overflow-y-auto pr-1">
             {(Object.keys(PHONK_TRACKS) as PhonkTrackId[]).map((trackId) => {
               const track = PHONK_TRACKS[trackId];
               const isSelected = selectedTrack === trackId;
