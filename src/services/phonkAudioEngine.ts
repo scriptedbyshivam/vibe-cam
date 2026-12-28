@@ -20,34 +20,88 @@ export const PHONK_TRACKS: Record<PhonkTrackId, PhonkTrackInfo> = {
     vibe: 'Phonk Ghost-Trails + 808 Sub Shatter',
     dropDelaySeconds: 3.57, // Measured exact 808 sub-bass drop at 3570ms
   },
-  tokyo_drift: {
-    id: 'tokyo_drift',
-    title: 'TOKYO DRIFT PHONK',
-    bpm: 140,
-    vibe: 'Aggressive 808 Cowbell Drift',
-    dropDelaySeconds: 1.6,
-  },
-  cyber_sigma: {
-    id: 'cyber_sigma',
-    title: 'CYBER SIGMA 2077',
-    bpm: 130,
-    vibe: 'Dark Cyberpunk Trap & Glitch',
-    dropDelaySeconds: 1.5,
-  },
-  gigachad_anthem: {
-    id: 'gigachad_anthem',
-    title: 'GIGACHAD ASCENDED',
-    bpm: 145,
-    vibe: 'Triumphant Sigma Cowbell Anthem',
-    dropDelaySeconds: 1.4,
-  },
   mogger: {
     id: 'mogger',
     title: 'MOGGER (DARK MANGA 2026)',
     bpm: 130,
     vibe: 'Dark Manga Invert & Strobe Glitch',
     dropDelaySeconds: 2.5,
-  }
+  },
+  bare_minimum: {
+    id: 'bare_minimum',
+    title: 'BARE MINIMUM (PHONK EDIT)',
+    bpm: 84,
+    vibe: 'Heavy 808 Pressure + Raw Cowbell',
+    dropDelaySeconds: 13.25,
+  },
+  void: {
+    id: 'void',
+    title: 'VOID (PHONK EDIT)',
+    bpm: 92,
+    vibe: 'Dark Void Build-Up + Massive Bass Drop',
+    dropDelaySeconds: 5.55,
+  },
+  worth_it: {
+    id: 'worth_it',
+    title: 'WORTH IT (PHONK EDIT)',
+    bpm: 133,
+    vibe: 'Slow Tension Build + Explosive Drop',
+    dropDelaySeconds: 10.3,
+  },
+  metamorphosis: {
+    id: 'metamorphosis',
+    title: 'METAMORPHOSIS (VIRAL PHONK)',
+    bpm: 165,
+    vibe: 'Interworld Synth Wave + Bass Drop',
+    dropDelaySeconds: 35.0,
+  },
+};
+
+interface CustomAudioTrackConfig {
+  file: string;
+  fallbackFile?: string;
+  dropTimesMs: number[];
+  lowpassAutomation?: Array<{ atSeconds: number; frequency: number }>;
+}
+
+// MP3-backed tracks served from public/audios (full-track playback, cached after decode)
+const CUSTOM_AUDIO_TRACKS: Partial<Record<PhonkTrackId, CustomAudioTrackConfig>> = {
+  montagem_tomada: {
+    file: 'Montagem_Tomada.mp3',
+    fallbackFile: 'Montagem_Tomada.mp3',
+    dropTimesMs: [3570],
+    lowpassAutomation: [
+      { atSeconds: 0, frequency: 420 },
+      { atSeconds: 3.4, frequency: 3600 },
+      { atSeconds: 3.57, frequency: 20000 },
+    ],
+  },
+  marlon_mogged: {
+    file: 'marlon_gets_mogged.mp3',
+    fallbackFile: 'marlon_gets_mogged.mp3',
+    dropTimesMs: [4750, 6710],
+  },
+  mogger: {
+    file: 'mogger.mp3',
+    fallbackFile: 'mogger.mp3',
+    dropTimesMs: [2500],
+  },
+  bare_minimum: {
+    file: 'bare_minimum.mp3',
+    dropTimesMs: [13250],
+  },
+  void: {
+    file: 'void.mp3',
+    dropTimesMs: [5550, 16250],
+  },
+  worth_it: {
+    file: 'worth_it.mp3',
+    dropTimesMs: [10300, 19750],
+  },
+  metamorphosis: {
+    file: 'metamorphosis.mp3',
+    dropTimesMs: [35000],
+  },
 };
 
 class PhonkAudioEngine {
@@ -59,17 +113,11 @@ class PhonkAudioEngine {
   private volume = 0.9;
   private muted = false;
 
-  // Custom audio file for the viral mog edit
-  private moggedAudioBuffer: AudioBuffer | null = null;
-  // Custom audio file for Montagem Tomada parallax dual-speed edit
-  private tomadaAudioBuffer: AudioBuffer | null = null;
-  // Custom audio file for Dark Manga Invert & Strobe Glitch
-  private moggerAudioBuffer: AudioBuffer | null = null;
+  // Decoded custom MP3 buffers keyed by track id (loaded lazily and cached)
+  private customAudioBuffers: Partial<Record<PhonkTrackId, AudioBuffer>> = {};
+  private loadingTracks: Partial<Record<PhonkTrackId, Promise<void>>> = {};
   private currentAudioSource: AudioBufferSourceNode | null = null;
   private lowpassFilter: BiquadFilterNode | null = null;
-  private isPreloadingAudio = false;
-  private isPreloadingTomada = false;
-  private isPreloadingMogger = false;
 
   private initContext() {
     if (!this.ctx) {
@@ -121,105 +169,81 @@ class PhonkAudioEngine {
     }
   }
 
+  private async fetchAndDecodeAudio(audioUrl: string): Promise<AudioBuffer> {
+    const response = await fetch(audioUrl);
+    if (!response.ok) {
+      throw new Error(`Failed to fetch audio (${response.status}): ${response.statusText}`);
+    }
+    const arrayBuffer = await response.arrayBuffer();
+    if (!this.ctx) {
+      throw new Error('AudioContext is not initialized');
+    }
+    return this.ctx.decodeAudioData(arrayBuffer);
+  }
+
+  /**
+   * Pre-loads and decodes a custom MP3 track into the buffer cache.
+   * Safe to call repeatedly; concurrent calls share the same in-flight request.
+   */
+  public preloadTrack(trackId: PhonkTrackId): Promise<void> {
+    const config = CUSTOM_AUDIO_TRACKS[trackId];
+    if (!config || this.customAudioBuffers[trackId]) return Promise.resolve();
+
+    const inFlight = this.loadingTracks[trackId];
+    if (inFlight) return inFlight;
+
+    this.initContext();
+
+    const task = (async () => {
+      try {
+        const buffer = await this.fetchAndDecodeAudio(`/audios/${config.file}`);
+        this.customAudioBuffers[trackId] = buffer;
+        console.log(`${trackId} Audio loaded successfully! Duration:`, buffer.duration.toFixed(2), 's');
+      } catch (err) {
+        console.warn(`Could not load ${trackId} audio file, checking fallback path...`, err);
+        try {
+          const buffer = await this.fetchAndDecodeAudio(`/src/audios/${config.fallbackFile ?? config.file}`);
+          this.customAudioBuffers[trackId] = buffer;
+          console.log(`${trackId} fallback loaded successfully! Duration:`, buffer.duration.toFixed(2), 's');
+        } catch (fbErr) {
+          console.warn(`Failed to load ${trackId} fallback audio:`, fbErr);
+        }
+      } finally {
+        delete this.loadingTracks[trackId];
+      }
+    })();
+
+    this.loadingTracks[trackId] = task;
+    return task;
+  }
+
+  /**
+   * Pre-loads every MP3-backed track in the catalog.
+   */
+  public async preloadAllTracks(): Promise<void> {
+    const trackIds = Object.keys(CUSTOM_AUDIO_TRACKS) as PhonkTrackId[];
+    await Promise.all(trackIds.map((trackId) => this.preloadTrack(trackId)));
+  }
+
   /**
    * Pre-loads and decodes the viral "Marlon gets mogged" audio file
    */
-  public async preloadMoggedAudio(): Promise<void> {
-    if (this.moggedAudioBuffer || this.isPreloadingAudio) return;
-    this.isPreloadingAudio = true;
-    this.initContext();
-
-    try {
-      // Fetch from public folder
-      const audioUrl = '/audios/marlon_gets_mogged.mp3';
-      const response = await fetch(audioUrl);
-      if (!response.ok) {
-        throw new Error(`Failed to fetch audio: ${response.statusText}`);
-      }
-      const arrayBuffer = await response.arrayBuffer();
-      if (this.ctx) {
-        this.moggedAudioBuffer = await this.ctx.decodeAudioData(arrayBuffer);
-        console.log('Viral Mog Audio loaded successfully! Duration:', this.moggedAudioBuffer.duration.toFixed(2), 's');
-      }
-    } catch (err) {
-      console.warn('Could not load custom mog audio file, will use procedural fallback:', err);
-    } finally {
-      this.isPreloadingAudio = false;
-    }
+  public preloadMoggedAudio(): Promise<void> {
+    return this.preloadTrack('marlon_mogged');
   }
 
   /**
    * Pre-loads and decodes the Montagem Tomada audio file for the Parallax preset
    */
-  public async preloadTomadaAudio(): Promise<void> {
-    if (this.tomadaAudioBuffer || this.isPreloadingTomada) return;
-    this.isPreloadingTomada = true;
-    this.initContext();
-
-    try {
-      const audioUrl = '/audios/Montagem_Tomada.mp3';
-      const response = await fetch(audioUrl);
-      if (!response.ok) {
-        throw new Error(`Failed to fetch audio: ${response.statusText}`);
-      }
-      const arrayBuffer = await response.arrayBuffer();
-      if (this.ctx) {
-        this.tomadaAudioBuffer = await this.ctx.decodeAudioData(arrayBuffer);
-        console.log('Montagem Tomada Audio loaded successfully! Duration:', this.tomadaAudioBuffer.duration.toFixed(2), 's');
-      }
-    } catch (err) {
-      console.warn('Could not load Montagem Tomada audio file, checking fallback path...', err);
-      try {
-        const fallbackUrl = '/src/audios/Montagem_Tomada.mp3';
-        const response = await fetch(fallbackUrl);
-        if (response.ok && this.ctx) {
-          const arrayBuffer = await response.arrayBuffer();
-          this.tomadaAudioBuffer = await this.ctx.decodeAudioData(arrayBuffer);
-          console.log('Montagem Tomada fallback loaded successfully!');
-        }
-      } catch (fbErr) {
-        console.warn('Failed to load Montagem Tomada fallback:', fbErr);
-      }
-    } finally {
-      this.isPreloadingTomada = false;
-    }
+  public preloadTomadaAudio(): Promise<void> {
+    return this.preloadTrack('montagem_tomada');
   }
 
   /**
    * Pre-loads and decodes the mogger.mp3 audio file for Dark Manga Invert preset
    */
-  public async preloadMoggerAudio(): Promise<void> {
-    if (this.moggerAudioBuffer || this.isPreloadingMogger) return;
-    this.isPreloadingMogger = true;
-    this.initContext();
-
-    try {
-      const audioUrl = '/audios/mogger.mp3';
-      const response = await fetch(audioUrl);
-      if (!response.ok) {
-        throw new Error(`Failed to fetch mogger audio: ${response.statusText}`);
-      }
-      const arrayBuffer = await response.arrayBuffer();
-      if (this.ctx) {
-        this.moggerAudioBuffer = await this.ctx.decodeAudioData(arrayBuffer);
-        console.log('Mogger Audio loaded successfully! Duration:', this.moggerAudioBuffer.duration.toFixed(2), 's');
-      }
-    } catch (err) {
-      console.warn('Could not load mogger audio file, checking fallback path...', err);
-      try {
-        const fallbackUrl = '/src/audios/mogger.mp3';
-        const response = await fetch(fallbackUrl);
-        if (response.ok && this.ctx) {
-          const arrayBuffer = await response.arrayBuffer();
-          this.moggerAudioBuffer = await this.ctx.decodeAudioData(arrayBuffer);
-          console.log('Mogger fallback audio loaded successfully!');
-        }
-      } catch (fbErr) {
-        console.warn('Failed to load mogger fallback audio:', fbErr);
-      }
-    } finally {
-      this.isPreloadingMogger = false;
-    }
+  public preloadMoggerAudio(): Promise<void> {
+    return this.preloadTrack('mogger');
   }
 
   public getAudioStream(): MediaStream | null {
@@ -490,11 +514,11 @@ class PhonkAudioEngine {
     this.stop();
 
     // Ensure Montagem Tomada buffer is preloaded
-    if (!this.tomadaAudioBuffer) {
+    if (!this.customAudioBuffers.montagem_tomada) {
       await this.preloadTomadaAudio();
     }
 
-    const buffer = this.tomadaAudioBuffer || this.moggedAudioBuffer;
+    const buffer = this.customAudioBuffers.montagem_tomada || this.customAudioBuffers.marlon_mogged;
     if (buffer && this.ctx && this.masterGain) {
       this.isPlaying = true;
       const hSource = this.ctx.createBufferSource();
@@ -590,34 +614,39 @@ class PhonkAudioEngine {
 
     if (!this.ctx) return { startTime: performance.now(), durationMs: 15940 };
 
-    // 1. If using Montagem Tomada (Full 15.94s Track - Complete Audio Playback)
-    if (trackId === 'montagem_tomada') {
-      if (!this.tomadaAudioBuffer) {
-        await this.preloadTomadaAudio();
+    // 1. Custom MP3-backed tracks (full-track playback, cached & decoded on demand)
+    const customConfig = CUSTOM_AUDIO_TRACKS[trackId];
+    if (customConfig) {
+      if (!this.customAudioBuffers[trackId]) {
+        await this.preloadTrack(trackId);
       }
 
-      if (this.tomadaAudioBuffer && this.isPlaying) {
-        const durationMs = this.tomadaAudioBuffer.duration * 1000;
+      const customBuffer = this.customAudioBuffers[trackId];
+      if (customBuffer && this.isPlaying) {
+        const durationMs = customBuffer.duration * 1000;
         const source = this.ctx.createBufferSource();
-        source.buffer = this.tomadaAudioBuffer;
+        source.buffer = customBuffer;
 
-        // Dynamic low-pass filter: muffled cowbell buildup during Phase 1 (0.0s - 3.25s), opening up on drop (3.57s)
-        const filter = this.ctx.createBiquadFilter();
-        filter.type = 'lowpass';
-        const now = this.ctx.currentTime;
+        if (customConfig.lowpassAutomation) {
+          // Dynamic low-pass filter: muffled buildup, opening up right on the drop (Montagem Tomada)
+          const filter = this.ctx.createBiquadFilter();
+          filter.type = 'lowpass';
+          const now = this.ctx.currentTime;
+          customConfig.lowpassAutomation.forEach((point, index) => {
+            if (index === 0) {
+              filter.frequency.setValueAtTime(point.frequency, now + point.atSeconds);
+            } else {
+              filter.frequency.exponentialRampToValueAtTime(point.frequency, now + point.atSeconds);
+            }
+          });
+          source.connect(filter);
+          filter.connect(this.masterGain!);
+          this.lowpassFilter = filter;
+        } else {
+          source.connect(this.masterGain!);
+        }
 
-        // Phase 1 (0.0s - 3.25s): Low-pass muffled cowbell buildup (cutoff 420Hz)
-        filter.frequency.setValueAtTime(420, now);
-        // Phase 2 (3.25s - 3.55s): Rapid opening during pre-drop silence ("Tomada" vocal tag)
-        filter.frequency.exponentialRampToValueAtTime(3600, now + 3.4);
-        // Phase 3 (3.57s): Wide open for the massive 808 drop
-        filter.frequency.exponentialRampToValueAtTime(20000, now + 3.57);
-
-        source.connect(filter);
-        filter.connect(this.masterGain!);
-        this.lowpassFilter = filter;
-
-        // Play the complete 15.94s audio track from 0 to completion in headphones!
+        // Play the complete audio track from 0 to completion
         source.start(0);
         this.currentAudioSource = source;
         const audioStartTime = performance.now();
@@ -630,96 +659,22 @@ class PhonkAudioEngine {
           };
         }
 
-        // 808 Drop Impact Callback precisely at 3.57s (3570ms)
-        const dropTimer = window.setTimeout(() => {
-          if (this.isPlaying && onDropCallback) {
-            onDropCallback();
-          }
-        }, 3570);
-        this.activeTimers.push(dropTimer);
-
-        return { startTime: audioStartTime, durationMs };
-      }
-    }
-
-    // 2. If using the viral mogged audio (Sigma Hard Snaps Preset)
-    if (trackId === 'marlon_mogged') {
-      if (!this.moggedAudioBuffer) {
-        await this.preloadMoggedAudio();
-      }
-
-      if (this.moggedAudioBuffer && this.isPlaying) {
-        const durationMs = this.moggedAudioBuffer.duration * 1000;
-        const source = this.ctx.createBufferSource();
-        source.buffer = this.moggedAudioBuffer;
-        source.connect(this.masterGain!);
-        source.start(0);
-        this.currentAudioSource = source;
-        const audioStartTime = performance.now();
-
-        if (onEndedCallback) {
-          source.onended = () => {
-            if (this.isPlaying) {
-              onEndedCallback();
+        // Schedule drop impact callbacks at the measured beat-drop timestamps
+        customConfig.dropTimesMs.forEach((delayMs) => {
+          const dropTimer = window.setTimeout(() => {
+            if (this.isPlaying && onDropCallback) {
+              onDropCallback();
             }
-          };
-        }
-
-        // Schedule Drop impact at 4.75s (Wasted mogged effect) and 6.71s (808 drop)
-        const dropTimer = window.setTimeout(() => {
-          if (this.isPlaying && onDropCallback) {
-            onDropCallback();
-          }
-        }, 4750);
-        this.activeTimers.push(dropTimer);
-
-        const beatDropTimer = window.setTimeout(() => {
-          if (this.isPlaying && onDropCallback) {
-            onDropCallback();
-          }
-        }, 6710);
-        this.activeTimers.push(beatDropTimer);
-        return { startTime: audioStartTime, durationMs };
-      }
-    }
-
-    // 3. If using Mogger audio (Dark Manga Invert & Strobe Glitch Preset)
-    if (trackId === 'mogger') {
-      if (!this.moggerAudioBuffer) {
-        await this.preloadMoggerAudio();
-      }
-
-      if (this.moggerAudioBuffer && this.isPlaying) {
-        const durationMs = this.moggerAudioBuffer.duration * 1000;
-        const source = this.ctx.createBufferSource();
-        source.buffer = this.moggerAudioBuffer;
-        source.connect(this.masterGain!);
-        source.start(0);
-        this.currentAudioSource = source;
-        const audioStartTime = performance.now();
-
-        if (onEndedCallback) {
-          source.onended = () => {
-            if (this.isPlaying) {
-              onEndedCallback();
-            }
-          };
-        }
-
-        // Schedule Drop impact at 2.50s (2500ms) matching mogger.mp3 drop slam
-        const dropTimer = window.setTimeout(() => {
-          if (this.isPlaying && onDropCallback) {
-            onDropCallback();
-          }
-        }, 2500);
-        this.activeTimers.push(dropTimer);
+          }, delayMs);
+          this.activeTimers.push(dropTimer);
+        });
 
         return { startTime: audioStartTime, durationMs };
       }
     }
 
-    // 4. Procedural Fallback if another track is picked
-    const track = PHONK_TRACKS[trackId] || PHONK_TRACKS.tokyo_drift;
+    // 2. Procedural Fallback if another track is picked or mp3 fails to load
+    const track = PHONK_TRACKS[trackId] || PHONK_TRACKS.marlon_mogged;
     const startTime = this.ctx.currentTime + 0.05;
     const dropTime = startTime + track.dropDelaySeconds;
     const beatDuration = 60 / track.bpm;

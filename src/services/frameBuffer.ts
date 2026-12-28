@@ -15,6 +15,10 @@ export class RollingFrameBuffer {
   private sessionFrames: FrameRecord[] = [];
   private sessionStartTimestamp = 0;
 
+  // Memory safety: cap full-track edit sessions (up to ~67s) so GPU RAM stays bounded.
+  private readonly maxSessionFrames = 380;
+  private readonly sessionRecentWindow = 140;
+
   /**
    * Starts a live present-clip editing session.
    * Grabs a 2400ms pre-roll so the full physical action (drinking water / glasses adjust)
@@ -54,6 +58,42 @@ export class RollingFrameBuffer {
 
   public isLiveSessionActive(): boolean {
     return this.isSessionActive;
+  }
+
+  /**
+   * Downsamples older session frames when the cap is exceeded:
+   * keeps the newest window intact and keeps every other older frame,
+   * releasing decimated bitmaps that are no longer referenced anywhere.
+   */
+  private compactSessionFrames(): void {
+    const count = this.sessionFrames.length;
+    if (count <= this.maxSessionFrames) return;
+
+    const recentStart = Math.max(0, count - this.sessionRecentWindow);
+    const kept: FrameRecord[] = [];
+
+    for (let i = 0; i < recentStart; i++) {
+      const frame = this.sessionFrames[i];
+      if (i % 2 === 0) {
+        kept.push(frame);
+      } else {
+        this.protectedBitmaps.delete(frame.bitmap);
+        const stillInBuffer = this.buffer.some((b) => b.bitmap === frame.bitmap);
+        if (!stillInBuffer) {
+          try {
+            frame.bitmap.close();
+          } catch {
+            // Already closed
+          }
+        }
+      }
+    }
+
+    for (let i = recentStart; i < count; i++) {
+      kept.push(this.sessionFrames[i]);
+    }
+
+    this.sessionFrames = kept;
   }
 
   /**
@@ -120,6 +160,7 @@ export class RollingFrameBuffer {
       if (this.isSessionActive) {
         this.protectedBitmaps.add(bitmap);
         this.sessionFrames.push(frameRecord);
+        this.compactSessionFrames();
       }
 
       // Prune frames older than maxDurationMs (3800ms on mobile, 6500ms on desktop)

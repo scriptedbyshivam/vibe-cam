@@ -1,5 +1,6 @@
 import { FrameRecord, EditPresetId, MultiTakeClips, PostTriggerMoments } from '../types';
 import { unthrottledDriver } from './unthrottledDriver';
+import { FULL_TRACK_PROFILES, FullTrackEditProfile } from './fullTrackEditProfiles';
 
 export interface EditRenderOptions {
   canvas: HTMLCanvasElement;
@@ -18,6 +19,142 @@ export interface EditRenderOptions {
   preset?: EditPresetId;
   onComplete: () => void;
   onDropImpact: () => void;
+}
+
+interface ZoomedCoverOptions {
+  scale?: number;
+  focusX?: number;
+  focusY?: number;
+  shakeX?: number;
+  shakeY?: number;
+  dx?: number;
+  dy?: number;
+  alpha?: number;
+  filter?: string;
+  composite?: GlobalCompositeOperation;
+}
+
+interface FullTrackFrameState {
+  prevCutFrame: FrameRecord | null;
+  lastCutIdx: number;
+  lastFrame: FrameRecord | null;
+}
+
+interface FullTrackFrameCtx {
+  ctx: CanvasRenderingContext2D;
+  options: EditRenderOptions;
+  profile: FullTrackEditProfile;
+  frames: FrameRecord[];
+  latest: FrameRecord | null;
+  w: number;
+  h: number;
+  elapsed: number;
+  totalDuration: number;
+  sessionStartTime: number;
+  isMirrored: boolean;
+  eyeFocus: { x: number; y: number };
+  pattern: number[];
+  state: FullTrackFrameState;
+}
+
+const CUT_SLOT_PATTERN = [0, 8, 2, 10, 4, 12, 1, 9, 3, 11, 5, 13, 6, 14, 7, 15];
+
+function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value));
+}
+
+function easeOutCubic(t: number): number {
+  const inv = 1 - clamp01(t);
+  return 1 - inv * inv * inv;
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${Math.min(1, Math.max(0, alpha))})`;
+}
+
+function findFrameIndexAtTime(frames: FrameRecord[], timestamp: number): number {
+  if (frames.length === 0) return -1;
+  if (timestamp <= frames[0].timestamp) return 0;
+  if (timestamp >= frames[frames.length - 1].timestamp) return frames.length - 1;
+  let lo = 0;
+  let hi = frames.length - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (frames[mid].timestamp <= timestamp) lo = mid;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function getFramePairAtTime(
+  frames: FrameRecord[],
+  timestamp: number
+): { a: FrameRecord | null; b: FrameRecord | null; t: number } {
+  if (frames.length === 0) return { a: null, b: null, t: 0 };
+  const idx = findFrameIndexAtTime(frames, timestamp);
+  const a = frames[idx];
+  if (idx >= frames.length - 1) return { a, b: a, t: 0 };
+  const b = frames[idx + 1];
+  const span = b.timestamp - a.timestamp;
+  const t = span > 0 ? clamp01((timestamp - a.timestamp) / span) : 0;
+  return { a, b, t };
+}
+
+function pickCutFrame(
+  frames: FrameRecord[],
+  cutIdx: number,
+  cutElapsed: number,
+  cutDuration: number,
+  pattern: number[],
+  variant = 0
+): FrameRecord | null {
+  if (frames.length === 0) return null;
+  const n = frames.length;
+  if (n <= 2) return frames[Math.min(n - 1, Math.max(0, cutIdx))] || frames[0];
+  const usable = Math.max(1, n - 10);
+  const slot = pattern[(cutIdx + variant * 5 + pattern.length * 4) % pattern.length] % 16;
+  const slotFraction = slot / 16;
+  const drift = Math.min(9, Math.max(1, Math.round(cutDuration / 95)));
+  const local = clamp01(cutElapsed / Math.max(1, cutDuration));
+  const startPos = Math.floor(slotFraction * usable) + variant * 3;
+  const pos = Math.min(n - 1, Math.max(0, startPos + local * drift));
+  return frames[Math.floor(pos)] || frames[0];
+}
+
+function getCutState(
+  cuts: number[],
+  elapsed: number,
+  sectionEnd: number
+): { cutIdx: number; cutStart: number; cutElapsed: number; cutDuration: number } {
+  let cutIdx = 0;
+  for (let i = 0; i < cuts.length; i++) {
+    if (elapsed >= cuts[i]) cutIdx = i;
+    else break;
+  }
+  const cutStart = cuts[cutIdx];
+  const cutEnd = cutIdx < cuts.length - 1 ? cuts[cutIdx + 1] : Math.max(cutStart + 100, sectionEnd);
+  const cutDuration = Math.max(100, cutEnd - cutStart);
+  const cutElapsed = Math.max(0, elapsed - cutStart);
+  return { cutIdx, cutStart, cutElapsed, cutDuration };
+}
+
+function getKickState(kicks: number[], elapsed: number): { idx: number; dt: number } {
+  let idx = -1;
+  let last = -1;
+  for (let i = 0; i < kicks.length; i++) {
+    if (kicks[i] <= elapsed) {
+      idx = i;
+      last = kicks[i];
+    } else {
+      break;
+    }
+  }
+  return { idx, dt: idx >= 0 ? elapsed - last : 999 };
 }
 
 export class SigmaEditRenderer {
@@ -119,6 +256,12 @@ export class SigmaEditRenderer {
 
     if (options.preset === 'dark_manga_strobe') {
       this.startDarkMangaStrobe(options);
+      return;
+    }
+
+    const fullTrackProfile = options.preset ? FULL_TRACK_PROFILES[options.preset] : undefined;
+    if (fullTrackProfile) {
+      this.startFullTrackEdit(options, fullTrackProfile);
       return;
     }
 
@@ -1442,6 +1585,1241 @@ export class SigmaEditRenderer {
         }
 
         ctx.restore();
+      }
+
+      ctx.restore();
+
+      if (elapsed >= totalDuration) {
+        this.stop();
+        onComplete();
+      }
+    };
+
+    const onWorkerTick = (now: number) => {
+      if (!this.isRendering) return;
+      if (now - lastRenderTime < 13) return;
+      lastRenderTime = now;
+      renderLoop(now);
+    };
+
+    const onRafTick = (now: number) => {
+      if (!this.isRendering) return;
+      unthrottledDriver.recordRafTick(now);
+      if (now - lastRenderTime < 13) {
+        this.animFrameId = targetWin.requestAnimationFrame(onRafTick);
+        return;
+      }
+      lastRenderTime = now;
+      renderLoop(now);
+      if (this.isRendering) {
+        this.animFrameId = targetWin.requestAnimationFrame(onRafTick);
+      }
+    };
+
+    this.unregisterWorkerTick = unthrottledDriver.register(onWorkerTick);
+    this.animFrameId = targetWin.requestAnimationFrame(onRafTick);
+  }
+
+  // =====================================================================
+  // FULL-TRACK EDIT ENGINE (full-length beat-synced edits)
+  // =====================================================================
+
+  private getValidSessionFrames(options: EditRenderOptions, sessionStartTime: number): FrameRecord[] {
+    const raw = options.getSessionFrames ? options.getSessionFrames() : (options.frames || []);
+    if (!raw || raw.length === 0) return [];
+    return raw.filter((f) => f && f.bitmap && f.bitmap.width > 0 && f.timestamp >= sessionStartTime);
+  }
+
+  private drawZoomedCover(
+    ctx: CanvasRenderingContext2D,
+    frame: FrameRecord | null | undefined,
+    w: number,
+    h: number,
+    isMirrored: boolean,
+    opts: ZoomedCoverOptions = {}
+  ) {
+    const bitmap = frame?.bitmap;
+    if (!bitmap || bitmap.width === 0 || bitmap.height === 0) return;
+    const alpha = opts.alpha ?? 1;
+    if (alpha <= 0.002) return;
+
+    const scale = opts.scale ?? 1;
+    const focusX = opts.focusX ?? w / 2;
+    const focusY = opts.focusY ?? h / 2;
+    const shakeX = opts.shakeX ?? 0;
+    const shakeY = opts.shakeY ?? 0;
+    const dx = opts.dx ?? 0;
+    const dy = opts.dy ?? 0;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, w, h);
+    ctx.clip();
+    ctx.globalAlpha = clamp01(alpha);
+    if (opts.composite) ctx.globalCompositeOperation = opts.composite;
+    if (opts.filter) ctx.filter = opts.filter;
+    ctx.translate(focusX + shakeX + dx, focusY + shakeY + dy);
+    ctx.scale(scale, scale);
+    ctx.translate(-focusX, -focusY);
+    try {
+      this.drawCover(ctx, bitmap, 0, 0, w, h, isMirrored);
+    } catch {
+      // Bitmap may have been recycled by frame buffer compaction
+    }
+    ctx.restore();
+  }
+
+  private drawSlowMo(c: FullTrackFrameCtx, rate: number, opts: ZoomedCoverOptions, alpha = 1) {
+    const pair = getFramePairAtTime(c.frames, c.sessionStartTime + c.elapsed * rate);
+    if (!pair.a) return;
+    const baseAlpha = (opts.alpha ?? 1) * alpha;
+    this.drawZoomedCover(c.ctx, pair.a, c.w, c.h, c.isMirrored, { ...opts, alpha: baseAlpha });
+    if (pair.b && pair.b !== pair.a && pair.t > 0.02) {
+      this.drawZoomedCover(c.ctx, pair.b, c.w, c.h, c.isMirrored, { ...opts, alpha: baseAlpha * clamp01(pair.t) });
+    }
+  }
+
+  private drawColorWash(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    color: string,
+    alpha: number,
+    mode: GlobalCompositeOperation = 'soft-light'
+  ) {
+    if (alpha <= 0.003) return;
+    ctx.save();
+    ctx.globalCompositeOperation = mode;
+    ctx.fillStyle = hexToRgba(color, alpha);
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+
+  private drawSynthWash(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    colorA: string,
+    colorB: string,
+    alpha: number
+  ) {
+    if (alpha <= 0.003) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    const grad = ctx.createLinearGradient(0, 0, w, h);
+    grad.addColorStop(0, hexToRgba(colorA, alpha));
+    grad.addColorStop(1, hexToRgba(colorB, alpha * 0.7));
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+
+  private drawVignette(ctx: CanvasRenderingContext2D, w: number, h: number, strength: number) {
+    if (strength <= 0.003) return;
+    ctx.save();
+    const cx = w / 2;
+    const cy = h * 0.46;
+    const grad = ctx.createRadialGradient(cx, cy, Math.min(w, h) * 0.28, cx, cy, Math.max(w, h) * 0.72);
+    grad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    grad.addColorStop(0.6, `rgba(0, 0, 0, ${strength * 0.25})`);
+    grad.addColorStop(1, `rgba(0, 0, 0, ${strength})`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+
+  private drawPulseRing(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    maxRadius: number,
+    color: string,
+    progress: number,
+    lineWidth = 6
+  ) {
+    if (progress < 0 || progress >= 1) return;
+    const radius = maxRadius * (0.18 + 0.82 * progress);
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    ctx.strokeStyle = hexToRgba(color, (1 - progress) * 0.55);
+    ctx.lineWidth = Math.max(1, lineWidth * (1 - progress));
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawEchoes(
+    c: FullTrackFrameCtx,
+    frame: FrameRecord | null,
+    count: number,
+    offsetStep: number,
+    alpha: number,
+    opts: ZoomedCoverOptions,
+    filter: string
+  ) {
+    if (!frame?.bitmap) return;
+    for (let i = 0; i < count; i++) {
+      const dir = i % 2 === 0 ? 1 : -1;
+      const tier = Math.floor(i / 2) + 1;
+      const offset = offsetStep * tier * dir;
+      this.drawZoomedCover(c.ctx, frame, c.w, c.h, c.isMirrored, {
+        ...opts,
+        dx: offset,
+        dy: dir * offsetStep * 0.25 * tier,
+        alpha: alpha * Math.pow(0.62, i),
+        composite: 'screen',
+        filter,
+      });
+    }
+  }
+
+  private drawImpactFlash(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    accentColor: string,
+    dt: number
+  ) {
+    if (dt < 0 || dt > 380) return;
+    if (dt < 90) {
+      const alpha = 0.85 * (1 - dt / 90);
+      ctx.save();
+      ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
+    const p = dt / 380;
+    const cx = w / 2;
+    const cy = h * 0.46;
+    const maxR = Math.hypot(w, h) * 0.58;
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    ctx.strokeStyle = hexToRgba(accentColor, (1 - p) * 0.85);
+    ctx.lineWidth = 2 + 14 * (1 - p);
+    ctx.beginPath();
+    ctx.arc(cx, cy, 40 + maxR * Math.sin(p * Math.PI * 0.5), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawTitleSlam(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    title: string,
+    subtitle: string,
+    accentColor: string,
+    dt: number,
+    impactIndex: number
+  ) {
+    if (dt < 0 || dt > 1050) return;
+    const minDim = Math.min(w, h);
+    const fontSize = Math.max(54, Math.min(minDim * 0.19, 190));
+    const fadeIn = clamp01(dt / 150);
+    const fadeOut = dt > 860 ? clamp01(1 - (dt - 860) / 190) : 1;
+    const alpha = fadeIn * fadeOut;
+    if (alpha <= 0.01) return;
+
+    const slamEase = 1 - Math.pow(1 - fadeIn, 3);
+    const scale = 1.85 - 0.85 * slamEase;
+    const cx = w / 2;
+    const cy = h * 0.46;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(cx, cy);
+    ctx.scale(scale, scale);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `${fontSize}px "Bebas Neue", Impact, "Arial Narrow", sans-serif`;
+    ctx.lineJoin = 'round';
+
+    const jitter = dt < 110 ? (1 - dt / 110) * 10 : 0;
+    if (jitter > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      ctx.fillStyle = 'rgba(255, 40, 70, 0.8)';
+      ctx.fillText(title, -jitter, 0);
+      ctx.fillStyle = 'rgba(40, 220, 255, 0.8)';
+      ctx.fillText(title, jitter, 0);
+      ctx.restore();
+    }
+
+    ctx.lineWidth = Math.max(4, fontSize * 0.055);
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.88)';
+    ctx.strokeText(title, 0, 0);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(title, 0, 0);
+
+    const barW = Math.min(w * 0.46, fontSize * Math.max(2, title.length) * 0.58);
+    const barH = Math.max(4, fontSize * 0.045);
+    const barY = fontSize * 0.58;
+    const barIn = clamp01((dt - 60) / 220);
+    ctx.fillStyle = accentColor;
+    ctx.fillRect(-(barW * barIn) / 2, barY, barW * barIn, barH);
+
+    const subIn = clamp01((dt - 110) / 200);
+    if (subIn > 0) {
+      ctx.globalAlpha = alpha * subIn;
+      ctx.font = `${Math.max(13, fontSize * 0.14)}px "Share Tech Mono", "Courier New", monospace`;
+      ctx.fillStyle = accentColor;
+      const suffix = impactIndex > 0 ? ` · HIT ${impactIndex + 1}` : '';
+      ctx.fillText(`// ${subtitle}${suffix}`, 0, barY + barH + fontSize * 0.19);
+    }
+    ctx.restore();
+  }
+
+  private drawBuildCaption(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    text: string,
+    accentColor: string,
+    progress: number,
+    dt: number
+  ) {
+    if (progress < 0 || progress > 1) return;
+    const fade = Math.min(1, Math.sin(progress * Math.PI) * 2.2);
+    if (fade <= 0.01) return;
+    const fontSize = Math.max(26, Math.min(w * 0.06, 58));
+    ctx.save();
+    ctx.globalAlpha = fade;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `${fontSize}px "Bebas Neue", Impact, "Arial Narrow", sans-serif`;
+    ctx.lineJoin = 'round';
+    const pulse = 1 + Math.sin(dt * 0.02) * 0.03;
+    const jitter = Math.sin(dt * 0.045) * 3;
+    ctx.translate(w / 2, h * 0.2);
+    ctx.scale(pulse, pulse);
+    const chromatic = (1 - progress) * 8 + 2;
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    ctx.fillStyle = 'rgba(255, 70, 70, 0.65)';
+    ctx.fillText(text, -chromatic + jitter, 0);
+    ctx.fillStyle = 'rgba(70, 220, 255, 0.65)';
+    ctx.fillText(text, chromatic - jitter, 0);
+    ctx.restore();
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
+    ctx.strokeText(text, 0, 0);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(text, 0, 0);
+    const barW = fontSize * text.length * 0.42;
+    ctx.fillStyle = accentColor;
+    ctx.fillRect(-barW / 2, fontSize * 0.62, barW, 3);
+    ctx.restore();
+  }
+
+  private drawEditHud(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    profile: FullTrackEditProfile,
+    progress: number,
+    alpha: number
+  ) {
+    if (alpha <= 0.01) return;
+    const accent = profile.accentColor;
+    const inset = Math.max(14, Math.min(26, Math.min(w, h) * 0.035));
+    const len = Math.min(36, Math.min(w, h) * 0.06);
+    ctx.save();
+    ctx.globalAlpha = clamp01(alpha);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(inset, inset + len);
+    ctx.lineTo(inset, inset);
+    ctx.lineTo(inset + len, inset);
+    ctx.moveTo(w - inset - len, inset);
+    ctx.lineTo(w - inset, inset);
+    ctx.lineTo(w - inset, inset + len);
+    ctx.moveTo(inset, h - inset - len);
+    ctx.lineTo(inset, h - inset);
+    ctx.lineTo(inset + len, h - inset);
+    ctx.moveTo(w - inset - len, h - inset);
+    ctx.lineTo(w - inset, h - inset);
+    ctx.lineTo(w - inset, h - inset - len);
+    ctx.stroke();
+
+    ctx.font = `${Math.max(10, Math.min(13, w * 0.012))}px "Share Tech Mono", "Courier New", monospace`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = accent;
+    ctx.fillText(`${profile.title} // ${profile.subtitle}`, inset + len + 10, inset + 4);
+
+    const barY = h - inset + 2;
+    const barW = w - inset * 2;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.fillRect(inset, barY, barW, 3);
+    ctx.fillStyle = accent;
+    ctx.fillRect(inset, barY, barW * clamp01(progress), 3);
+    ctx.restore();
+  }
+
+  // ---------------------------------------------------------------
+  // STYLE 1: GHOST (void) - cold void trails, blue wash, pulse rings
+  // ---------------------------------------------------------------
+  // ---------------------------------------------------------------
+  // STYLE 1: GHOST TRAILS (void) - cold hollow drop, ghost-cut residue
+  //   intro   : slow void dive, sonar rings on intro pulses
+  //   groove 1: snap-zoom cuts, previous-shot ghost residue, kick RGB
+  //   bridge  : hollow dark push-in -> riser glitch build
+  //   groove 2: short strobe burst, heavier shake + split
+  //   outro   : cold slow-mo settle
+  // ---------------------------------------------------------------
+  private renderGhostFrame(c: FullTrackFrameCtx) {
+    const { ctx, profile, frames, w, h, elapsed, totalDuration, isMirrored, eyeFocus, pattern } = c;
+    const latest = c.latest;
+    if (!latest) return;
+    const accent = profile.accentColor;
+    const deep = '#4f46e5';
+    const drop = profile.dropTime;
+    const groove1 = profile.grooves[0];
+    const groove2 = profile.grooves[1];
+    const bridgeEnd = groove2?.start ?? profile.outroStart;
+    const activeGroove = profile.grooves.find((g) => elapsed >= g.start && elapsed < g.end);
+
+    if (activeGroove) {
+      const isSecond = groove2 != null && activeGroove === groove2;
+      const intensity = activeGroove.intensity ?? 1;
+      const { cutIdx, cutElapsed, cutDuration } = getCutState(activeGroove.cuts, elapsed, activeGroove.end);
+      const isClose = cutIdx % 2 === 0;
+      const cutProgress = clamp01(cutElapsed / cutDuration);
+      const kick = getKickState(activeGroove.kicks, elapsed);
+      const kickSince = kick.idx >= 0 ? kick.dt : 999;
+      const kickPulse = kickSince < 170 ? Math.pow(1 - kickSince / 170, 2) * intensity : 0;
+      const frame = pickCutFrame(frames, cutIdx, cutElapsed, cutDuration, pattern, cutIdx % 3) || latest;
+
+      // Smooth snap zoom-out at cut start, then gentle drift
+      const snap = easeOutCubic(clamp01(cutElapsed / 160));
+      const zoomStart = isClose ? (isSecond ? 1.62 : 1.5) : (isSecond ? 1.16 : 1.13);
+      const zoomOut = isClose ? (isSecond ? 0.34 : 0.26) : (isSecond ? 0.03 : 0.02);
+      const scale = zoomStart - snap * zoomOut
+        - cutProgress * (isClose ? 0.03 : -0.03)
+        + kickPulse * (isClose ? 0.05 : 0.028) * intensity;
+      const focusX = isClose ? eyeFocus.x : w / 2;
+      const focusY = isClose ? eyeFocus.y : h / 2;
+
+      let shakeX = 0;
+      let shakeY = 0;
+      if (kickSince < 60 && kick.idx >= 0) {
+        const sign = kick.idx % 2 === 0 ? 1 : -1;
+        const amp = (isSecond ? 20 : 12) * intensity;
+        const falloff = kickSince < 30 ? 1 : 0.25;
+        shakeX = sign * amp * falloff;
+        shakeY = -sign * amp * 0.8 * falloff;
+      }
+
+      const invertHit = !isSecond && cutIdx % 6 === 5 && cutElapsed < 42;
+      const baseFilter = invertHit
+        ? 'invert(100%) contrast(140%) brightness(104%)'
+        : isSecond
+        ? 'contrast(142%) brightness(96%) saturate(124%)'
+        : 'contrast(136%) brightness(92%) saturate(112%)';
+      const baseOpts: ZoomedCoverOptions = { scale, focusX, focusY, shakeX, shakeY, filter: baseFilter };
+
+      this.drawZoomedCover(ctx, frame, w, h, isMirrored, baseOpts);
+
+      // Ghost residue from the previous cut smears across the cut boundary
+      if (cutIdx > 0 && cutElapsed < 100 && !invertHit) {
+        const prevFrame = pickCutFrame(frames, cutIdx - 1, cutDuration * 0.9, cutDuration, pattern, (cutIdx - 1) % 3);
+        const residue = 1 - cutElapsed / 100;
+        const dir = cutIdx % 2 === 0 ? 1 : -1;
+        this.drawZoomedCover(ctx, prevFrame, w, h, isMirrored, {
+          scale: scale * 1.06,
+          focusX,
+          focusY,
+          dx: dir * 24,
+          dy: dir * 6,
+          alpha: 0.36 * residue,
+          composite: 'screen',
+          filter: 'grayscale(70%) contrast(140%) brightness(135%)',
+        });
+        this.drawZoomedCover(ctx, prevFrame, w, h, isMirrored, {
+          scale: scale * 1.12,
+          focusX,
+          focusY,
+          dx: dir * 46,
+          dy: dir * 10,
+          alpha: 0.16 * residue,
+          composite: 'screen',
+          filter: 'grayscale(90%) contrast(150%) brightness(140%)',
+        });
+      }
+
+      // RGB split on kicks
+      if (kickSince < 150) {
+        const split = Math.pow(1 - kickSince / 150, 1.3) * (isSecond ? 20 : 14) * intensity;
+        const alpha = Math.pow(1 - kickSince / 150, 1.4) * 0.42;
+        this.drawZoomedCover(ctx, frame, w, h, isMirrored, {
+          ...baseOpts, dx: -split, alpha, composite: 'screen',
+          filter: 'hue-rotate(65deg) contrast(150%) brightness(122%)',
+        });
+        this.drawZoomedCover(ctx, frame, w, h, isMirrored, {
+          ...baseOpts, dx: split, alpha, composite: 'screen',
+          filter: 'hue-rotate(-65deg) contrast(150%) brightness(122%)',
+        });
+      }
+
+      // Hollow sonar ring on every 4th kick
+      if (kick.idx >= 0 && kick.idx % 4 === 0 && kickSince < 420) {
+        this.drawPulseRing(ctx, eyeFocus.x, eyeFocus.y, Math.min(w, h) * 0.46, accent, kickSince / 420, 2.5);
+      }
+
+      this.drawSynthWash(ctx, w, h, accent, isSecond ? '#7c3aed' : deep, (isSecond ? 0.2 : 0.16) + kickPulse * 0.1);
+      this.drawColorWash(ctx, w, h, accent, 0.12 + kickPulse * 0.08, 'soft-light');
+      this.drawVignette(ctx, w, h, isSecond ? 0.46 : 0.5);
+
+      if (cutElapsed < 40) {
+        const flashMax = isSecond ? 0.22 : 0.14;
+        ctx.save();
+        ctx.fillStyle = `rgba(255, 255, 255, ${flashMax * (1 - cutElapsed / 40)})`;
+        ctx.fillRect(0, 0, w, h);
+        ctx.restore();
+      }
+    } else if (elapsed < drop) {
+      // VOID DIVE: cold slow push-in with sonar rings on intro pulses
+      const progress = clamp01(elapsed / Math.max(1, drop));
+      const riser = clamp01((elapsed - (drop - 320)) / 320);
+      const lastPulse = this.getLastKickIndex(profile.introPulses, elapsed);
+      let bump = 0;
+      if (lastPulse >= 0) {
+        const dtPulse = elapsed - profile.introPulses[lastPulse];
+        if (dtPulse < 160) bump = (1 - dtPulse / 160) * 0.03;
+      }
+      this.drawSlowMo(c, 0.42, {
+        scale: 1.03 + progress * 0.17 + bump + riser * riser * 0.06,
+        focusX: eyeFocus.x,
+        focusY: eyeFocus.y,
+        filter: `contrast(${Math.round(118 + progress * 12 + riser * 10)}%) brightness(${Math.round(82 + progress * 8 + riser * 10)}%) saturate(${Math.round(70 + progress * 22 + riser * 20)}%)`,
+      });
+      for (const pulse of profile.introPulses) {
+        const dt = elapsed - pulse;
+        if (dt >= 0 && dt < 800) {
+          this.drawPulseRing(ctx, eyeFocus.x, eyeFocus.y, Math.min(w, h) * 0.42, accent, dt / 800, 4);
+        }
+      }
+      this.drawSynthWash(ctx, w, h, accent, deep, 0.08 + progress * 0.14 + riser * 0.08);
+      this.drawVignette(ctx, w, h, 0.48 + progress * 0.16);
+      if (riser > 0 && Math.floor(elapsed / 45) % 2 === 0) {
+        ctx.save();
+        ctx.fillStyle = `rgba(255, 255, 255, ${0.04 + riser * 0.14})`;
+        ctx.fillRect(0, 0, w, h);
+        ctx.restore();
+      }
+    } else if (elapsed < groove1.start) {
+      // Drop hero gap: slow-mo pop with chromatic split
+      const t = clamp01((elapsed - drop) / Math.max(1, groove1.start - drop));
+      const pair = getFramePairAtTime(frames, c.sessionStartTime + elapsed * 0.5);
+      const frame = pair.a || latest;
+      const gapScale = 1.36 - t * 0.14;
+      this.drawZoomedCover(ctx, frame, w, h, isMirrored, {
+        scale: gapScale, focusX: eyeFocus.x, focusY: eyeFocus.y,
+        filter: 'contrast(140%) brightness(96%) saturate(120%)',
+      });
+      const gapSplit = 12 * (1 - t * 0.5);
+      this.drawZoomedCover(ctx, frame, w, h, isMirrored, {
+        scale: gapScale, focusX: eyeFocus.x, focusY: eyeFocus.y, dx: -gapSplit,
+        alpha: 0.36 * (1 - t * 0.5), composite: 'screen',
+        filter: 'hue-rotate(70deg) contrast(150%) brightness(122%)',
+      });
+      this.drawZoomedCover(ctx, frame, w, h, isMirrored, {
+        scale: gapScale, focusX: eyeFocus.x, focusY: eyeFocus.y, dx: gapSplit,
+        alpha: 0.36 * (1 - t * 0.5), composite: 'screen',
+        filter: 'hue-rotate(-70deg) contrast(150%) brightness(122%)',
+      });
+      this.drawSynthWash(ctx, w, h, accent, '#38bdf8', 0.22);
+      this.drawVignette(ctx, w, h, 0.5);
+    } else if (elapsed < bridgeEnd) {
+      // BRIDGE: hollow dark push-in -> riser glitch build
+      const span = Math.max(1, bridgeEnd - groove1.end);
+      const prog = clamp01((elapsed - groove1.end) / span);
+      const dark = clamp01(prog / 0.75);
+      const riserStart = bridgeEnd - 500;
+      const riser = clamp01((elapsed - riserStart) / 500);
+      const slowOptions: ZoomedCoverOptions = {
+        scale: 1.12 + dark * 0.14 + riser * riser * 0.16 + Math.sin(elapsed * 0.02) * 0.006,
+        focusX: eyeFocus.x,
+        focusY: eyeFocus.y,
+        shakeX: Math.sin(elapsed * 0.085) * riser * 6,
+        shakeY: Math.cos(elapsed * 0.11) * riser * 5,
+        filter: `contrast(${Math.round(126 + dark * 10 + riser * 10)}%) brightness(${Math.round(88 - dark * 14 + riser * 20)}%) saturate(${Math.round(88 - dark * 45 + riser * 65)}%)`,
+      };
+      this.drawSlowMo(c, 0.32, slowOptions);
+
+      // Sparse hits in the quiet bridge
+      for (const hit of [14990, 15640]) {
+        const dt = elapsed - hit;
+        if (dt >= 0 && dt < 700) {
+          this.drawPulseRing(ctx, eyeFocus.x, eyeFocus.y, Math.min(w, h) * 0.4, accent, dt / 700, 3);
+        }
+      }
+
+      if (riser > 0) {
+        const period = Math.max(120, 420 - riser * 320);
+        const within = (elapsed - riserStart) % period;
+        if (within < 55) {
+          const pair = getFramePairAtTime(frames, c.sessionStartTime + elapsed * 0.32);
+          const gf = pair.a || latest;
+          const offset = 5 + riser * 16;
+          this.drawZoomedCover(ctx, gf, w, h, isMirrored, {
+            ...slowOptions, dx: -offset, alpha: 0.3 + riser * 0.22, composite: 'screen',
+            filter: 'hue-rotate(70deg) contrast(160%) brightness(130%)',
+          });
+          this.drawZoomedCover(ctx, gf, w, h, isMirrored, {
+            ...slowOptions, dx: offset, alpha: 0.3 + riser * 0.22, composite: 'screen',
+            filter: 'hue-rotate(-70deg) contrast(160%) brightness(130%)',
+          });
+          this.drawColorWash(ctx, w, h, '#ffffff', 0.05 + riser * 0.1, 'screen');
+        }
+      }
+
+      this.drawSynthWash(ctx, w, h, accent, '#312e81', 0.16 + riser * 0.12);
+      this.drawVignette(ctx, w, h, 0.52 + dark * 0.16);
+
+      const remain = bridgeEnd - elapsed;
+      if (remain < 240 && remain > 0) {
+        const rise = 1 - remain / 240;
+        if (Math.floor(elapsed / 45) % 2 === 0) {
+          ctx.save();
+          ctx.fillStyle = `rgba(255, 255, 255, ${0.06 + rise * 0.18})`;
+          ctx.fillRect(0, 0, w, h);
+          ctx.restore();
+        }
+      }
+    } else {
+      // OUTRO: cold slow-mo settle
+      const t = clamp01((elapsed - profile.outroStart) / Math.max(1, totalDuration - profile.outroStart));
+      const smooth = 0.5 - 0.5 * Math.cos(Math.PI * t);
+      this.drawSlowMo(c, 0.8, {
+        scale: 1.08 - smooth * 0.06,
+        focusX: eyeFocus.x,
+        focusY: eyeFocus.y,
+        filter: `contrast(${Math.round(134 - smooth * 30)}%) brightness(${Math.round(94 + smooth * 6)}%) saturate(${Math.round(110 - smooth * 10)}%)`,
+      });
+      this.drawColorWash(ctx, w, h, accent, 0.12 * (1 - smooth), 'soft-light');
+      this.drawVignette(ctx, w, h, 0.42 * (1 - smooth));
+    }
+  }
+
+  // ---------------------------------------------------------------
+  // STYLE 2: SNAPS (worth_it) - warm heartbeat build, hard snaps
+  // ---------------------------------------------------------------
+  private renderSnapsFrame(c: FullTrackFrameCtx) {
+    const { ctx, profile, frames, w, h, elapsed, totalDuration, isMirrored, eyeFocus, pattern } = c;
+    const latest = c.latest;
+    if (!latest) return;
+    const accent = profile.accentColor;
+    const groove = profile.grooves.find((g) => elapsed >= g.start && elapsed < g.end);
+    const buildCaption = profile.buildCaption;
+
+    if (groove) {
+      const intensity = groove.intensity ?? 1;
+      const { cutIdx, cutElapsed, cutDuration } = getCutState(groove.cuts, elapsed, groove.end);
+      const isClose = cutIdx % 2 === 0;
+      const cutProgress = clamp01(cutElapsed / cutDuration);
+      const kick = getKickState(groove.kicks, elapsed);
+      const kickSince = kick.idx >= 0 ? kick.dt : 999;
+      const kickPulse = kickSince < 160 ? Math.pow(1 - kickSince / 160, 2) : 0;
+      const frame = pickCutFrame(frames, cutIdx, cutElapsed, cutDuration, pattern, cutIdx % 3) || latest;
+
+      const scale = isClose
+        ? 1.62 - cutProgress * 0.14 + kickPulse * 0.06 * intensity
+        : 1.06 + cutProgress * 0.06 + kickPulse * 0.04 * intensity;
+      const focusX = isClose ? eyeFocus.x : w / 2;
+      const focusY = isClose ? eyeFocus.y : h / 2;
+
+      let shakeX = 0;
+      let shakeY = 0;
+      if (kickSince < 70 && kick.idx >= 0) {
+        const sign = kick.idx % 2 === 0 ? 1 : -1;
+        const amp = 14 * intensity;
+        const falloff = kickSince < 35 ? 1 : 0.25;
+        shakeX = sign * amp * falloff;
+        shakeY = -sign * amp * 0.8 * falloff;
+      }
+
+      const isFlashFrame = cutElapsed < 45;
+      const mainFilter = isFlashFrame
+        ? 'contrast(200%) brightness(150%) saturate(130%)'
+        : 'contrast(132%) brightness(96%) saturate(112%) hue-rotate(-6deg)';
+
+      this.drawZoomedCover(ctx, frame, w, h, isMirrored, {
+        scale, focusX, focusY, shakeX, shakeY, filter: mainFilter,
+      });
+
+      if (intensity >= 0.9 && kickSince < 110) {
+        const split = Math.pow(1 - kickSince / 110, 1.2) * 12;
+        const alpha = Math.pow(1 - kickSince / 110, 1.4) * 0.42;
+        this.drawZoomedCover(ctx, frame, w, h, isMirrored, {
+          scale, focusX, focusY, shakeX, shakeY, dx: -split, alpha, composite: 'screen',
+          filter: 'hue-rotate(70deg) contrast(150%) brightness(118%)',
+        });
+        this.drawZoomedCover(ctx, frame, w, h, isMirrored, {
+          scale, focusX, focusY, shakeX, shakeY, dx: split, alpha, composite: 'screen',
+          filter: 'hue-rotate(-70deg) contrast(150%) brightness(118%)',
+        });
+      }
+
+      this.drawColorWash(ctx, w, h, accent, 0.14 * intensity + kickPulse * 0.1 * intensity, 'soft-light');
+      this.drawVignette(ctx, w, h, 0.42);
+
+      if (kickSince < 90) {
+        const flashAlpha = Math.pow(1 - kickSince / 90, 2) * 0.16 * intensity;
+        ctx.save();
+        ctx.fillStyle = `rgba(255, 236, 210, ${flashAlpha})`;
+        ctx.fillRect(0, 0, w, h);
+        ctx.restore();
+      }
+    } else if (elapsed < profile.dropTime) {
+      const progress = clamp01(elapsed / Math.max(1, profile.dropTime));
+      const buildEase = progress * progress;
+      const lastPulse = this.getLastKickIndex(profile.introPulses, elapsed);
+      let beatBump = 0;
+      if (lastPulse >= 0) {
+        const dtPulse = elapsed - profile.introPulses[lastPulse];
+        if (dtPulse < 150) beatBump = (1 - dtPulse / 150) * 0.045;
+      }
+      const opts: ZoomedCoverOptions = {
+        scale: 1.02 + buildEase * 0.16 + beatBump,
+        focusX: eyeFocus.x,
+        focusY: eyeFocus.y,
+        filter: `contrast(${Math.round(116 + progress * 14)}%) brightness(${Math.round(86 - progress * 8)}%) saturate(94%)`,
+      };
+      this.drawSlowMo(c, 0.5, opts);
+      this.drawColorWash(ctx, w, h, accent, 0.1 + progress * 0.12, 'soft-light');
+      this.drawVignette(ctx, w, h, 0.4 + progress * 0.2);
+
+      for (let i = 0; i < profile.introPulses.length; i++) {
+        const dt = elapsed - profile.introPulses[i];
+        if (dt >= 0 && dt < 650) {
+          const strong = i >= profile.introPulses.length - 3;
+          this.drawPulseRing(
+            ctx, eyeFocus.x, eyeFocus.y, Math.min(w, h) * (strong ? 0.46 : 0.34),
+            accent, dt / 650, strong ? 7 : 4
+          );
+        }
+      }
+
+      if (buildCaption && elapsed >= buildCaption.start && elapsed <= buildCaption.end) {
+        const capProgress = clamp01((elapsed - buildCaption.start) / Math.max(1, buildCaption.end - buildCaption.start));
+        this.drawBuildCaption(ctx, w, h, buildCaption.text, accent, capProgress, elapsed - buildCaption.start);
+      }
+    } else {
+      const t = clamp01((elapsed - profile.outroStart) / Math.max(1, totalDuration - profile.outroStart));
+      this.drawSlowMo(c, 0.75, {
+        scale: 1.03 - t * 0.03,
+        focusX: eyeFocus.x,
+        focusY: eyeFocus.y,
+        filter: `contrast(${Math.round(124 - t * 18)}%) brightness(${Math.round(90 + t * 6)}%) saturate(104%)`,
+      });
+      this.drawVignette(ctx, w, h, 0.3 * (1 - t));
+    }
+  }
+
+  // ---------------------------------------------------------------
+  // STYLE 3: MANGA (bare_minimum) - hard B&W anime cuts, negative
+  // impact frames, ink speed lines, punch zooms, red accent
+  // ---------------------------------------------------------------
+  private drawMangaSpeedLines(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    maxR: number,
+    color: string,
+    alpha: number,
+    seed: number,
+    inward: number
+  ) {
+    if (alpha <= 0.01) return;
+    const lineCount = 64;
+    ctx.save();
+    ctx.strokeStyle = color;
+    for (let i = 0; i < lineCount; i++) {
+      const h1 = Math.abs(Math.sin(i * 127.1 + seed * 311.7) * 43758.5453) % 1;
+      const h2 = Math.abs(Math.sin(i * 269.5 + seed * 183.3) * 24634.6345) % 1;
+      const h3 = Math.abs(Math.sin(i * 419.2 + seed * 71.9) * 13758.5453) % 1;
+      const angle = (i / lineCount) * Math.PI * 2 + (h1 - 0.5) * 0.16;
+      const inner = maxR * (0.4 + h2 * 0.32) * (1 - clamp01(inward) * 0.22);
+      const outer = maxR * 1.2;
+      ctx.globalAlpha = clamp01(alpha * (0.55 + h1 * 0.45));
+      ctx.lineWidth = Math.max(1, (1.2 + h3 * 3.4) * (maxR / 620));
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(angle) * inner, cy + Math.sin(angle) * inner);
+      ctx.lineTo(cx + Math.cos(angle) * outer, cy + Math.sin(angle) * outer);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private renderMangaFrame(c: FullTrackFrameCtx) {
+    const { ctx, profile, frames, w, h, elapsed, totalDuration, isMirrored, eyeFocus, pattern, state } = c;
+    const latest = c.latest;
+    if (!latest) return;
+    const mainGroove = profile.grooves[0];
+    const preGroove = profile.preGrooves?.[0];
+    const activeGroove = preGroove && elapsed >= preGroove.start && elapsed < preGroove.end
+      ? preGroove
+      : (mainGroove && elapsed >= mainGroove.start && elapsed < mainGroove.end ? mainGroove : null);
+    const maxR = Math.hypot(w, h) * 0.55;
+
+    if (activeGroove) {
+      const intensity = activeGroove.intensity ?? 1;
+      const { cutIdx, cutElapsed, cutDuration } = getCutState(activeGroove.cuts, elapsed, activeGroove.end);
+      const isClose = cutIdx % 2 === 0;
+      const cutProgress = clamp01(cutElapsed / cutDuration);
+      const kick = getKickState(activeGroove.kicks, elapsed);
+      const kickSince = kick.idx >= 0 ? kick.dt : 999;
+      const kickPulse = kickSince < 170 ? Math.pow(1 - kickSince / 170, 2) : 0;
+      const frame = pickCutFrame(frames, cutIdx, cutElapsed, cutDuration, pattern, cutIdx % 3) || latest;
+
+      // Hard snap zoom-out on every cut (fast ease-out, then gentle drift)
+      const snap = easeOutCubic(clamp01(cutElapsed / 150));
+      const baseScale = isClose
+        ? 1.42 - 0.28 * snap - 0.045 * cutProgress
+        : 1.15 - 0.1 * snap + 0.025 * cutProgress;
+      const scale = baseScale + kickPulse * (isClose ? 0.055 : 0.03) * intensity;
+      const focusX = isClose ? eyeFocus.x : w / 2;
+      const focusY = isClose ? eyeFocus.y : h / 2;
+
+      let shakeX = 0;
+      let shakeY = 0;
+      if (kickSince < 65 && kick.idx >= 0) {
+        const sign = kick.idx % 2 === 0 ? 1 : -1;
+        const amp = 15 * intensity;
+        const falloff = kickSince < 32 ? 1 : 0.3;
+        shakeX = sign * amp * falloff;
+        shakeY = -sign * amp * 0.75 * falloff;
+      }
+
+      // Negative impact frames: every 4th cut opens on a full inverted frame
+      const negWindow = isClose ? 62 : 48;
+      const negFrame = cutIdx % 4 === 3 && cutElapsed < negWindow;
+      const negFade = negFrame ? 1 - cutElapsed / negWindow : 0;
+      const filter = negFrame
+        ? `grayscale(100%) invert(100%) contrast(${Math.round(175 + negFade * 30)}%) brightness(105%)`
+        : `grayscale(100%) contrast(172%) brightness(${Math.round(93 + kickPulse * 12)}%)`;
+
+      this.drawZoomedCover(ctx, frame, w, h, isMirrored, {
+        scale,
+        focusX,
+        focusY,
+        shakeX,
+        shakeY,
+        filter,
+      });
+
+      // Kick hit: white flash; every 3rd kick gets a heavy flash + black ink speed lines
+      const strongKick = kick.idx >= 0 && kick.idx % 3 === 0;
+      if (kickSince < 80) {
+        const flashStrength = strongKick ? 0.5 : 0.16;
+        const flashAlpha = Math.pow(1 - kickSince / 80, 1.8) * flashStrength * intensity;
+        ctx.save();
+        ctx.fillStyle = `rgba(255, 255, 255, ${flashAlpha})`;
+        ctx.fillRect(0, 0, w, h);
+        ctx.restore();
+        if (strongKick) {
+          this.drawMangaSpeedLines(
+            ctx, focusX, focusY, maxR, '#000000',
+            Math.pow(1 - kickSince / 80, 1.4) * 0.42 * intensity, cutIdx * 7 + kick.idx, kickSince / 80
+          );
+        }
+      }
+
+      // Ink speed lines on every close-up cut start
+      if (isClose && cutElapsed < 110) {
+        this.drawMangaSpeedLines(
+          ctx, focusX, focusY, maxR, '#000000',
+          0.34 * (1 - cutElapsed / 110) * intensity, cutIdx + 3, cutElapsed / 110
+        );
+      }
+
+      // Negative frame gets white focus lines + trailing white bloom
+      if (negFrame) {
+        this.drawMangaSpeedLines(
+          ctx, focusX, focusY, maxR, '#ffffff', negFade * 0.8, cutIdx + 11, cutElapsed / negWindow
+        );
+      } else if (cutIdx % 4 === 3 && cutElapsed >= negWindow && cutElapsed < negWindow + 80) {
+        const bloom = 1 - (cutElapsed - negWindow) / 80;
+        ctx.save();
+        ctx.fillStyle = `rgba(255, 255, 255, ${bloom * 0.32})`;
+        ctx.fillRect(0, 0, w, h);
+        ctx.restore();
+      }
+
+      this.drawVignette(ctx, w, h, 0.5);
+      state.lastFrame = frame;
+    } else if (mainGroove && elapsed >= mainGroove.end) {
+      const t = clamp01((elapsed - profile.outroStart) / Math.max(1, totalDuration - profile.outroStart));
+      const smooth = 0.5 - 0.5 * Math.cos(Math.PI * t);
+      this.drawSlowMo(c, 0.8, {
+        scale: 1.06 - smooth * 0.06,
+        focusX: eyeFocus.x,
+        focusY: eyeFocus.y,
+        filter: `grayscale(${Math.round((1 - smooth) * 100)}%) saturate(${Math.round(smooth * 100)}%) contrast(${Math.round(172 - smooth * 72)}%) brightness(${Math.round(93 + smooth * 7)}%)`,
+      });
+      state.lastFrame = latest;
+    } else if (preGroove && mainGroove && elapsed >= preGroove.end && elapsed < mainGroove.start) {
+      // Pre-drop build: monochrome push-in, rising ink lines, strobing negative frames
+      const t = clamp01((elapsed - preGroove.end) / Math.max(1, mainGroove.start - preGroove.end));
+      const remain = mainGroove.start - elapsed;
+      const strobe = remain < 360 && Math.floor(elapsed / 60) % 2 === 0;
+      this.drawSlowMo(c, 0.5, {
+        scale: 1.1 + t * 0.22,
+        focusX: eyeFocus.x,
+        focusY: eyeFocus.y,
+        shakeX: Math.sin(elapsed * 0.085) * t * 6,
+        shakeY: Math.cos(elapsed * 0.11) * t * 5,
+        filter: strobe
+          ? 'grayscale(100%) invert(100%) contrast(195%) brightness(108%)'
+          : `grayscale(100%) contrast(${Math.round(160 + t * 40)}%) brightness(${Math.round(96 - t * 10)}%)`,
+      });
+      this.drawMangaSpeedLines(
+        ctx, eyeFocus.x, eyeFocus.y, maxR, strobe ? '#ffffff' : '#000000',
+        (0.18 + t * 0.5) * (strobe ? 0.9 : 1), 5, t
+      );
+      this.drawVignette(ctx, w, h, 0.5 + t * 0.25);
+      state.lastFrame = latest;
+    } else {
+      // Opening lead-in before pre-groove starts
+      const t = preGroove ? clamp01(elapsed / Math.max(1, preGroove.start)) : 0;
+      this.drawSlowMo(c, 0.55, {
+        scale: 1.16 - t * 0.1,
+        focusX: eyeFocus.x,
+        focusY: eyeFocus.y,
+        filter: `grayscale(100%) contrast(${Math.round(165 + t * 10)}%) brightness(${Math.round(92 + t * 2)}%)`,
+      });
+      this.drawMangaSpeedLines(ctx, eyeFocus.x, eyeFocus.y, maxR, '#000000', 0.22 * (0.5 + t * 0.5), 9, t);
+      this.drawVignette(ctx, w, h, 0.48);
+      state.lastFrame = latest;
+    }
+  }
+
+  // ---------------------------------------------------------------
+  // STYLE 4: METAMORPHOSIS (metamorphosis) - cinematic transformation
+  //   0.0s  - 10.1s : DORMANT       smooth cool slow-mo, pulse rings
+  //   10.1s - 23.1s : AWAKENING     beat-synced slow-mo cuts, color returns
+  //   23.1s - 33.8s : QUIET         near-monochrome deep slow-mo, sparse pulses
+  //   33.8s - 35.0s : RISER         push-in, chromatic split, flicker build
+  //   35.0s - 64.5s : METAMORPHOSIS vivid violet/cyan cut groove + echoes
+  //   64.5s - end   : OUTRO         slow-mo fade back to natural color
+  // ---------------------------------------------------------------
+  private renderStrobeFrame(c: FullTrackFrameCtx) {
+    const { ctx, profile, frames, w, h, elapsed, totalDuration, isMirrored, eyeFocus, pattern } = c;
+    const latest = c.latest;
+    if (!latest) return;
+    const accent = profile.accentColor;
+    const ice = '#38bdf8';
+    const mainGroove = profile.grooves[0];
+    const preGroove = profile.preGrooves?.[0];
+    const breakdownStart = profile.breakdownStart ?? preGroove?.end ?? profile.dropTime;
+    const preStart = preGroove?.start ?? profile.dropTime;
+    const riserStart = profile.dropTime - 1200;
+    const activeGroove = preGroove && elapsed >= preGroove.start && elapsed < preGroove.end
+      ? preGroove
+      : (mainGroove && elapsed >= mainGroove.start && elapsed < mainGroove.end ? mainGroove : null);
+
+    if (activeGroove) {
+      const isPre = activeGroove === preGroove;
+      const intensity = activeGroove.intensity ?? 1;
+      const { cutIdx, cutElapsed, cutDuration } = getCutState(activeGroove.cuts, elapsed, activeGroove.end);
+      const isClose = cutIdx % 2 === 0;
+      const cutProgress = clamp01(cutElapsed / cutDuration);
+      const kick = getKickState(activeGroove.kicks, elapsed);
+      const kickSince = kick.idx >= 0 ? kick.dt : 999;
+      const kickPulse = kickSince < 160 ? Math.pow(1 - kickSince / 160, 2) : 0;
+      const frame = pickCutFrame(frames, cutIdx, cutElapsed, cutDuration, pattern, cutIdx % 3) || latest;
+
+      // Smooth snap zoom-out at cut start, then gentle drift
+      const snap = easeOutCubic(clamp01(cutElapsed / 170));
+      const zoomStart = isClose ? (isPre ? 1.34 : 1.56) : (isPre ? 1.14 : 1.17);
+      const zoomOut = isClose ? (isPre ? 0.22 : 0.28) : (isPre ? 0.06 : 0.09);
+      const scale = zoomStart - snap * zoomOut - cutProgress * (isClose ? 0.02 : 0.01)
+        + kickPulse * (isClose ? 0.045 : 0.025) * intensity;
+      const focusX = isClose ? eyeFocus.x : w / 2;
+      const focusY = isClose ? eyeFocus.y : h / 2;
+
+      let shakeX = 0;
+      let shakeY = 0;
+      if (kickSince < 60 && kick.idx >= 0) {
+        const sign = kick.idx % 2 === 0 ? 1 : -1;
+        const amp = (isPre ? 8 : 13) * intensity;
+        const falloff = kickSince < 30 ? 1 : 0.25;
+        shakeX = sign * amp * falloff;
+        shakeY = -sign * amp * 0.8 * falloff;
+      }
+
+      // Color returns during AWAKENING (cool desaturated -> full violet/cyan)
+      const awaken = isPre ? clamp01((elapsed - preStart) / Math.max(1, activeGroove.end - preStart)) : 1;
+      const invertHit = !isPre && cutIdx % 8 === 7 && cutElapsed < 50;
+      const baseFilter = invertHit
+        ? 'invert(100%) contrast(145%) brightness(104%)'
+        : isPre
+        ? `contrast(${Math.round(128 + awaken * 10)}%) brightness(${Math.round(94 + awaken * 4)}%) saturate(${Math.round(75 + awaken * 45)}%)`
+        : 'contrast(138%) brightness(97%) saturate(122%)';
+      const baseOpts: ZoomedCoverOptions = { scale, focusX, focusY, shakeX, shakeY, filter: baseFilter };
+
+      // Subtle afterimage echoes on main-groove close-ups
+      if (!isPre && isClose && !invertHit) {
+        this.drawEchoes(c, frame, 2, 16, 0.18, baseOpts, 'grayscale(60%) contrast(140%) brightness(130%)');
+      }
+
+      this.drawZoomedCover(ctx, frame, w, h, isMirrored, baseOpts);
+
+      // Chromatic split on kicks
+      const splitWindow = isPre ? 80 : 110;
+      if (kickSince < splitWindow) {
+        const split = Math.pow(1 - kickSince / splitWindow, 1.3) * (isPre ? 8 : 16) * intensity;
+        const alpha = Math.pow(1 - kickSince / splitWindow, 1.5) * (isPre ? 0.32 : 0.45);
+        this.drawZoomedCover(ctx, frame, w, h, isMirrored, {
+          ...baseOpts, dx: -split, alpha, composite: 'screen',
+          filter: 'hue-rotate(75deg) contrast(150%) brightness(122%)',
+        });
+        this.drawZoomedCover(ctx, frame, w, h, isMirrored, {
+          ...baseOpts, dx: split, alpha, composite: 'screen',
+          filter: 'hue-rotate(-75deg) contrast(150%) brightness(122%)',
+        });
+      }
+
+      if (isPre) {
+        this.drawSynthWash(ctx, w, h, accent, '#5b8cff', 0.12 + kickPulse * 0.06 + awaken * 0.05);
+      } else if (!isClose) {
+        this.drawSynthWash(ctx, w, h, accent, ice, 0.15 + kickPulse * 0.08);
+      } else {
+        this.drawSynthWash(ctx, w, h, ice, accent, 0.13 + kickPulse * 0.06);
+      }
+      this.drawVignette(ctx, w, h, isPre ? 0.42 : 0.45);
+
+      if (cutElapsed < 45) {
+        const flashMax = isPre ? 0.12 : 0.2;
+        ctx.save();
+        ctx.fillStyle = `rgba(255, 255, 255, ${flashMax * (1 - cutElapsed / 45)})`;
+        ctx.fillRect(0, 0, w, h);
+        ctx.restore();
+      }
+    } else if (elapsed < preStart) {
+      // DORMANT: smooth cool slow-motion opening with pulse rings
+      const progress = clamp01(elapsed / Math.max(1, preStart));
+      const lastPulse = this.getLastKickIndex(profile.introPulses, elapsed);
+      let bump = 0;
+      if (lastPulse >= 0) {
+        const dtPulse = elapsed - profile.introPulses[lastPulse];
+        if (dtPulse < 160) bump = (1 - dtPulse / 160) * 0.035;
+      }
+      this.drawSlowMo(c, 0.4, {
+        scale: 1.02 + progress * 0.16 + bump,
+        focusX: eyeFocus.x,
+        focusY: eyeFocus.y,
+        filter: `contrast(${Math.round(122 + progress * 8)}%) brightness(${Math.round(88 + progress * 6)}%) saturate(${Math.round(72 + progress * 18)}%)`,
+      });
+      this.drawSynthWash(ctx, w, h, accent, '#5b8cff', 0.1 + progress * 0.1);
+      this.drawVignette(ctx, w, h, 0.4 + progress * 0.12);
+      for (const pulse of profile.introPulses) {
+        const dt = elapsed - pulse;
+        if (dt >= 0 && dt < 800) {
+          this.drawPulseRing(ctx, eyeFocus.x, eyeFocus.y, Math.min(w, h) * 0.4, accent, dt / 800, 4);
+        }
+      }
+    } else if (elapsed < breakdownStart) {
+      this.drawSlowMo(c, 0.4, {
+        scale: 1.16,
+        focusX: eyeFocus.x,
+        focusY: eyeFocus.y,
+        filter: 'contrast(130%) brightness(92%) saturate(85%)',
+      });
+      this.drawVignette(ctx, w, h, 0.48);
+    } else if (elapsed < profile.dropTime) {
+      // QUIET breakdown -> RISER build
+      const span = Math.max(1, profile.dropTime - breakdownStart);
+      const prog = clamp01((elapsed - breakdownStart) / span);
+      const riser = clamp01((elapsed - riserStart) / Math.max(1, profile.dropTime - riserStart));
+      const quiet = 1 - riser;
+      const roll = 1 - Math.abs(prog * 2 - 1);
+      const sat = Math.round(65 - quiet * roll * 50 + riser * 80);
+      const bright = Math.round(90 - roll * 12 + riser * 12);
+      const contrast = Math.round(126 + roll * 14 + riser * 12);
+      const slowOptions: ZoomedCoverOptions = {
+        scale: 1.06 + prog * prog * 0.18 + riser * riser * 0.12 + Math.sin(elapsed * 0.02) * 0.006,
+        focusX: eyeFocus.x,
+        focusY: eyeFocus.y,
+        shakeX: Math.sin(elapsed * 0.085) * riser * 6,
+        shakeY: Math.cos(elapsed * 0.11) * riser * 5,
+        filter: `saturate(${sat}%) contrast(${contrast}%) brightness(${bright}%)`,
+      };
+      this.drawSlowMo(c, 0.3, slowOptions);
+
+      // Sparse quiet pulses from the ambient stabs
+      const pulses = profile.breakdownPulses ?? [];
+      for (const pulse of pulses) {
+        const dt = elapsed - pulse;
+        if (dt >= 0 && dt < 900) {
+          this.drawPulseRing(ctx, eyeFocus.x, eyeFocus.y, Math.min(w, h) * 0.36, accent, dt / 900, 3);
+        }
+      }
+
+      // Riser: accelerating chromatic glitch bursts
+      if (riser > 0) {
+        const period = Math.max(150, 650 - riser * 500);
+        const within = (elapsed - riserStart) % period;
+        if (within < 65) {
+          const pair = getFramePairAtTime(frames, c.sessionStartTime + elapsed * 0.3);
+          const gf = pair.a || latest;
+          const offset = 4 + riser * 22;
+          this.drawZoomedCover(ctx, gf, w, h, isMirrored, {
+            ...slowOptions, dx: -offset, alpha: 0.3 + riser * 0.25, composite: 'screen',
+            filter: 'hue-rotate(70deg) contrast(160%) brightness(130%)',
+          });
+          this.drawZoomedCover(ctx, gf, w, h, isMirrored, {
+            ...slowOptions, dx: offset, alpha: 0.3 + riser * 0.25, composite: 'screen',
+            filter: 'hue-rotate(-70deg) contrast(160%) brightness(130%)',
+          });
+          this.drawColorWash(ctx, w, h, '#ffffff', 0.05 + riser * 0.1, 'screen');
+        }
+      }
+
+      this.drawSynthWash(ctx, w, h, accent, '#4c1d95', 0.08 + roll * 0.05 + riser * 0.14);
+      this.drawVignette(ctx, w, h, 0.45 + roll * 0.22);
+
+      const remain = profile.dropTime - elapsed;
+      if (remain < 320 && remain > 0) {
+        const rise = 1 - remain / 320;
+        if (Math.floor(elapsed / 45) % 2 === 0) {
+          ctx.save();
+          ctx.fillStyle = `rgba(255, 255, 255, ${0.05 + rise * 0.2})`;
+          ctx.fillRect(0, 0, w, h);
+          ctx.restore();
+        }
+      }
+    } else if (mainGroove && elapsed >= mainGroove.end) {
+      // OUTRO: smooth slow-mo back to natural color
+      const t = clamp01((elapsed - profile.outroStart) / Math.max(1, totalDuration - profile.outroStart));
+      const smooth = 0.5 - 0.5 * Math.cos(Math.PI * t);
+      this.drawSlowMo(c, 0.8, {
+        scale: 1.06 - smooth * 0.06,
+        focusX: eyeFocus.x,
+        focusY: eyeFocus.y,
+        filter: `contrast(${Math.round(136 - smooth * 36)}%) brightness(${Math.round(97 + smooth * 3)}%) saturate(${Math.round(118 - smooth * 18)}%)`,
+      });
+      this.drawSynthWash(ctx, w, h, accent, ice, 0.1 * (1 - smooth));
+      this.drawVignette(ctx, w, h, 0.35 * (1 - smooth));
+    } else {
+      // METAMORPHOSIS drop gap: hero chromatic pop before cut grid starts
+      const t = clamp01((elapsed - profile.dropTime) / Math.max(1, (mainGroove?.start ?? profile.dropTime) - profile.dropTime));
+      const pair = getFramePairAtTime(frames, c.sessionStartTime + elapsed * 0.5);
+      const frame = pair.a || latest;
+      const gapScale = 1.3 - t * 0.12;
+      this.drawZoomedCover(ctx, frame, w, h, isMirrored, {
+        scale: gapScale,
+        focusX: eyeFocus.x,
+        focusY: eyeFocus.y,
+        filter: 'contrast(142%) brightness(98%) saturate(125%)',
+      });
+      const gapSplit = 12 * (1 - t * 0.4);
+      this.drawZoomedCover(ctx, frame, w, h, isMirrored, {
+        scale: gapScale, focusX: eyeFocus.x, focusY: eyeFocus.y, dx: -gapSplit,
+        alpha: 0.35 * (1 - t * 0.4), composite: 'screen',
+        filter: 'hue-rotate(80deg) contrast(150%) brightness(120%)',
+      });
+      this.drawZoomedCover(ctx, frame, w, h, isMirrored, {
+        scale: gapScale, focusX: eyeFocus.x, focusY: eyeFocus.y, dx: gapSplit,
+        alpha: 0.35 * (1 - t * 0.4), composite: 'screen',
+        filter: 'hue-rotate(-80deg) contrast(150%) brightness(120%)',
+      });
+      this.drawSynthWash(ctx, w, h, accent, '#38bdf8', 0.22);
+      this.drawVignette(ctx, w, h, 0.5);
+    }
+  }
+
+  private startFullTrackEdit(options: EditRenderOptions, profile: FullTrackEditProfile) {
+    const { canvas, isMirrored = false, onComplete, onDropImpact } = options;
+    const ctx = canvas.getContext('2d', { willReadFrequently: false });
+    if (!ctx) return;
+
+    const startTime = options.startTime ?? performance.now();
+    const totalDuration = options.durationMs ?? profile.outroStart + 4000;
+    const sessionStartTime = options.sessionStartTime ?? startTime;
+
+    const state: FullTrackFrameState = {
+      prevCutFrame: null,
+      lastCutIdx: -1,
+      lastFrame: null,
+    };
+
+    let dropFired = false;
+    const targetWin = (canvas.ownerDocument && canvas.ownerDocument.defaultView) ? canvas.ownerDocument.defaultView : window;
+    this.currentTargetWin = targetWin;
+    let lastRenderTime = 0;
+
+    const renderLoop = (now: number) => {
+      if (!this.isRendering) return;
+      const elapsed = now - startTime;
+
+      if (elapsed >= profile.dropTime && !dropFired) {
+        dropFired = true;
+        onDropImpact();
+      }
+
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.save();
+      ctx.fillStyle = '#050508';
+      ctx.fillRect(0, 0, w, h);
+
+      const frames = this.getValidSessionFrames(options, sessionStartTime);
+      const latest = frames.length > 0 ? frames[frames.length - 1] : null;
+      const liveEye = options.getCurrentEyeCenter ? options.getCurrentEyeCenter() : undefined;
+      const eye = liveEye || options.eyeCenter;
+      const eyeFocus = { x: eye ? eye.x * w : w / 2, y: eye ? eye.y * h : h * 0.40 };
+
+      const frameCtx: FullTrackFrameCtx = {
+        ctx,
+        options,
+        profile,
+        frames,
+        latest,
+        w,
+        h,
+        elapsed,
+        totalDuration,
+        sessionStartTime,
+        isMirrored,
+        eyeFocus,
+        pattern: CUT_SLOT_PATTERN,
+        state,
+      };
+
+      if (latest) {
+        if (profile.style === 'ghost') this.renderGhostFrame(frameCtx);
+        else if (profile.style === 'snaps') this.renderSnapsFrame(frameCtx);
+        else if (profile.style === 'manga') this.renderMangaFrame(frameCtx);
+        else this.renderStrobeFrame(frameCtx);
+      }
+
+      for (let i = 0; i < profile.impacts.length; i++) {
+        const dt = elapsed - profile.impacts[i];
+        if (dt >= 0 && dt <= 1050) {
+          this.drawImpactFlash(ctx, w, h, profile.accentColor, dt);
+          this.drawTitleSlam(ctx, w, h, profile.title, profile.subtitle, profile.accentColor, dt, i);
+        }
+      }
+
+      const hudAlpha = elapsed < profile.outroStart ? 1 : Math.max(0, 1 - (elapsed - profile.outroStart) / 600);
+      if (hudAlpha > 0.01) {
+        const fadeIn = clamp01(elapsed / 250);
+        this.drawEditHud(ctx, w, h, profile, clamp01(elapsed / totalDuration), hudAlpha * fadeIn);
+      }
+
+      if (elapsed < 180) {
+        ctx.fillStyle = `rgba(0, 0, 0, ${1 - clamp01(elapsed / 180)})`;
+        ctx.fillRect(0, 0, w, h);
+      }
+
+      if (elapsed > totalDuration - 400) {
+        const t = clamp01((elapsed - (totalDuration - 400)) / 400);
+        ctx.fillStyle = `rgba(0, 0, 0, ${t * 0.92})`;
+        ctx.fillRect(0, 0, w, h);
       }
 
       ctx.restore();
