@@ -23,6 +23,38 @@ import { PipPlayer, PipState } from "./components/PipPlayer";
 import { ControlsBar } from "./components/ControlsBar";
 import { SoundboardModal } from "./components/SoundboardModal";
 
+const PRESET_TRACK_MAP: Record<EditPresetId, PhonkTrackId> = {
+  ghost_trail_impact: "montagem_tomada",
+  parallax_dual_speed: "montagem_tomada",
+  sigma_hard_snaps: "marlon_mogged",
+  dark_manga_strobe: "mogger",
+  void_ghost_trails: "void",
+  worth_it_snaps: "worth_it",
+  bare_minimum_manga: "bare_minimum",
+  metamorphosis_strobe: "metamorphosis",
+};
+
+const PRESET_DOWNLOAD_NAMES: Record<EditPresetId, string> = {
+  ghost_trail_impact: "ghost_trail_edit",
+  parallax_dual_speed: "ghost_trail_edit",
+  sigma_hard_snaps: "sigma_mog_edit",
+  dark_manga_strobe: "dark_manga_edit",
+  void_ghost_trails: "void_ghost_trails_edit",
+  worth_it_snaps: "worth_it_snaps_edit",
+  bare_minimum_manga: "bare_minimum_manga_edit",
+  metamorphosis_strobe: "metamorphosis_strobe_edit",
+};
+
+const PRESET_CYCLE_ORDER: EditPresetId[] = [
+  "ghost_trail_impact",
+  "dark_manga_strobe",
+  "sigma_hard_snaps",
+  "void_ghost_trails",
+  "worth_it_snaps",
+  "bare_minimum_manga",
+  "metamorphosis_strobe",
+];
+
 export const App: React.FC = () => {
   // Application & PIP States
   const [pipState, setPipState] = useState<PipState>("STANDBY");
@@ -92,9 +124,7 @@ export const App: React.FC = () => {
 
   // Preload audio files on mount & listen to clip recorder state changes
   useEffect(() => {
-    phonkAudio.preloadTomadaAudio();
-    phonkAudio.preloadMoggedAudio();
-    phonkAudio.preloadMoggerAudio();
+    phonkAudio.preloadAllTracks();
 
     clipRecorder.setOnStateChange((converting) => {
       setIsConvertingMp4(converting);
@@ -203,15 +233,10 @@ export const App: React.FC = () => {
 
             // Auto-cycle to next preset if enabled (so the experience stays dynamic)
             if (autoCyclePresets) {
-              const cycleOrder: EditPresetId[] = [
-                "ghost_trail_impact",
-                "dark_manga_strobe",
-                "sigma_hard_snaps",
-              ];
               const cur = stateRef.current.selectedPreset;
-              const curIdx = cycleOrder.indexOf(cur);
-              const nextIdx = (curIdx + 1) % cycleOrder.length;
-              const nextPreset = cycleOrder[nextIdx];
+              const curIdx = PRESET_CYCLE_ORDER.indexOf(cur);
+              const nextIdx = (curIdx + 1) % PRESET_CYCLE_ORDER.length;
+              const nextPreset = PRESET_CYCLE_ORDER[nextIdx];
               handleSelectPreset(nextPreset);
               console.log(
                 `[VibeCam] Auto-cycled to next preset: ${nextPreset}`,
@@ -449,7 +474,7 @@ export const App: React.FC = () => {
     if (!videoRef.current) return;
 
     try {
-      phonkAudio.preloadMoggedAudio();
+      phonkAudio.preloadAllTracks();
       phonkAudio.startKeepAlive();
       await cameraManager.init(videoRef.current);
       setCameraActive(true);
@@ -508,32 +533,18 @@ export const App: React.FC = () => {
     }
   };
 
-  // Preset selector
+  // Preset selector (syncs style preset with its matching phonk track)
   const handleSelectPreset = useCallback((preset: EditPresetId) => {
     setSelectedPreset(preset);
-    if (preset === "ghost_trail_impact" || preset === "parallax_dual_speed") {
-      setSelectedTrack("montagem_tomada");
-      phonkAudio.preloadTomadaAudio();
-    } else if (preset === "dark_manga_strobe") {
-      setSelectedTrack("mogger");
-      phonkAudio.preloadMoggerAudio();
-    } else {
-      setSelectedTrack("marlon_mogged");
-      phonkAudio.preloadMoggedAudio();
-    }
+    const track = PRESET_TRACK_MAP[preset];
+    setSelectedTrack(track);
+    phonkAudio.preloadTrack(track);
   }, []);
 
   // Download Clip in Universal MP4 Format
   const handleDownloadClip = async () => {
-    let filename = `sigma_mog_edit_${Date.now()}.mp4`;
-    if (
-      selectedPreset === "ghost_trail_impact" ||
-      selectedPreset === "parallax_dual_speed"
-    ) {
-      filename = `ghost_trail_edit_${Date.now()}.mp4`;
-    } else if (selectedPreset === "dark_manga_strobe") {
-      filename = `dark_manga_edit_${Date.now()}.mp4`;
-    }
+    const base = PRESET_DOWNLOAD_NAMES[selectedPreset] || "sigma_mog_edit";
+    const filename = `${base}_${Date.now()}.mp4`;
     await clipRecorder.downloadLastClip(filename);
   };
 
@@ -687,7 +698,10 @@ export const App: React.FC = () => {
         isOpen={isSoundboardOpen}
         onClose={() => setIsSoundboardOpen(false)}
         selectedTrack={selectedTrack}
-        onSelectTrack={setSelectedTrack}
+        onSelectTrack={(track) => {
+          setSelectedTrack(track);
+          phonkAudio.preloadTrack(track);
+        }}
         volume={phonkAudio.getVolume()}
         onVolumeChange={(v) => phonkAudio.setVolume(v)}
       />
