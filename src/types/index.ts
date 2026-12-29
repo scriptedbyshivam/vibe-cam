@@ -64,16 +64,21 @@ export interface PostTriggerMoments {
 export type PhonkTrackId =
   | "marlon_mogged"
   | "montagem_tomada"
-  | "tokyo_drift"
-  | "cyber_sigma"
-  | "gigachad_anthem"
-  | "mogger";
+  | "mogger"
+  | "bare_minimum"
+  | "void"
+  | "worth_it"
+  | "metamorphosis";
 
 export type EditPresetId =
   | "sigma_hard_snaps"
   | "ghost_trail_impact"
   | "parallax_dual_speed"
-  | "dark_manga_strobe";
+  | "dark_manga_strobe"
+  | "void_ghost_trails"
+  | "worth_it_snaps"
+  | "bare_minimum_manga"
+  | "metamorphosis_strobe";
 
 export interface EditPresetInfo {
   id: EditPresetId;
