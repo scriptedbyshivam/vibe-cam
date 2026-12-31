@@ -50,7 +50,6 @@ interface FullTrackFrameCtx {
   h: number;
   elapsed: number;
   totalDuration: number;
-  sessionStartTime: number;
   isMirrored: boolean;
   eyeFocus: { x: number; y: number };
   pattern: number[];
@@ -75,34 +74,6 @@ function hexToRgba(hex: string, alpha: number): string {
   const g = parseInt(full.slice(2, 4), 16);
   const b = parseInt(full.slice(4, 6), 16);
   return `rgba(${r}, ${g}, ${b}, ${Math.min(1, Math.max(0, alpha))})`;
-}
-
-function findFrameIndexAtTime(frames: FrameRecord[], timestamp: number): number {
-  if (frames.length === 0) return -1;
-  if (timestamp <= frames[0].timestamp) return 0;
-  if (timestamp >= frames[frames.length - 1].timestamp) return frames.length - 1;
-  let lo = 0;
-  let hi = frames.length - 1;
-  while (lo + 1 < hi) {
-    const mid = (lo + hi) >> 1;
-    if (frames[mid].timestamp <= timestamp) lo = mid;
-    else hi = mid;
-  }
-  return lo;
-}
-
-function getFramePairAtTime(
-  frames: FrameRecord[],
-  timestamp: number
-): { a: FrameRecord | null; b: FrameRecord | null; t: number } {
-  if (frames.length === 0) return { a: null, b: null, t: 0 };
-  const idx = findFrameIndexAtTime(frames, timestamp);
-  const a = frames[idx];
-  if (idx >= frames.length - 1) return { a, b: a, t: 0 };
-  const b = frames[idx + 1];
-  const span = b.timestamp - a.timestamp;
-  const t = span > 0 ? clamp01((timestamp - a.timestamp) / span) : 0;
-  return { a, b, t };
 }
 
 function pickCutFrame(
@@ -1669,14 +1640,34 @@ export class SigmaEditRenderer {
     ctx.restore();
   }
 
-  private drawSlowMo(c: FullTrackFrameCtx, rate: number, opts: ZoomedCoverOptions, alpha = 1) {
-    const pair = getFramePairAtTime(c.frames, c.sessionStartTime + c.elapsed * rate);
-    if (!pair.a) return;
-    const baseAlpha = (opts.alpha ?? 1) * alpha;
-    this.drawZoomedCover(c.ctx, pair.a, c.w, c.h, c.isMirrored, { ...opts, alpha: baseAlpha });
-    if (pair.b && pair.b !== pair.a && pair.t > 0.02) {
-      this.drawZoomedCover(c.ctx, pair.b, c.w, c.h, c.isMirrored, { ...opts, alpha: baseAlpha * clamp01(pair.t) });
+  private drawSmoothCut(
+    c: FullTrackFrameCtx,
+    frame: FrameRecord,
+    cutIdx: number,
+    cutElapsed: number,
+    cutDuration: number,
+    opts: ZoomedCoverOptions
+  ) {
+    const transitionDuration = Math.min(180, Math.max(100, cutDuration * 0.22));
+    const progress = easeOutCubic(clamp01(cutElapsed / transitionDuration));
+    const previous = cutIdx > 0
+      ? pickCutFrame(c.frames, cutIdx - 1, cutDuration, cutDuration, c.pattern, (cutIdx - 1) % 3)
+      : c.latest;
+
+    if (previous && cutElapsed < transitionDuration) {
+      this.drawZoomedCover(c.ctx, previous, c.w, c.h, c.isMirrored, {
+        ...opts,
+        scale: (opts.scale ?? 1) * 0.985,
+        alpha: 1 - progress,
+      });
+      this.drawZoomedCover(c.ctx, frame, c.w, c.h, c.isMirrored, {
+        ...opts,
+        alpha: progress,
+      });
+      return;
     }
+    this.drawZoomedCover(c.ctx, frame, c.w, c.h, c.isMirrored, opts);
+    this.drawZoomedCover(c.ctx, frame, c.w, c.h, c.isMirrored, opts);
   }
 
   private drawColorWash(
@@ -1967,7 +1958,7 @@ export class SigmaEditRenderer {
   //   groove 1: snap-zoom cuts, previous-shot ghost residue, kick RGB
   //   bridge  : hollow dark push-in -> riser glitch build
   //   groove 2: short strobe burst, heavier shake + split
-  //   outro   : cold slow-mo settle
+  //   outro   : cold live-frame settle
   // ---------------------------------------------------------------
   private renderGhostFrame(c: FullTrackFrameCtx) {
     const { ctx, profile, frames, w, h, elapsed, totalDuration, isMirrored, eyeFocus, pattern } = c;
@@ -1994,8 +1985,8 @@ export class SigmaEditRenderer {
 
       // Smooth snap zoom-out at cut start, then gentle drift
       const snap = easeOutCubic(clamp01(cutElapsed / 160));
-      const zoomStart = isClose ? (isSecond ? 1.62 : 1.5) : (isSecond ? 1.16 : 1.13);
-      const zoomOut = isClose ? (isSecond ? 0.34 : 0.26) : (isSecond ? 0.03 : 0.02);
+      const zoomStart = isClose ? (isSecond ? 1.42 : 1.36) : (isSecond ? 1.12 : 1.1);
+      const zoomOut = isClose ? (isSecond ? 0.2 : 0.16) : (isSecond ? 0.025 : 0.02);
       const scale = zoomStart - snap * zoomOut
         - cutProgress * (isClose ? 0.03 : -0.03)
         + kickPulse * (isClose ? 0.05 : 0.028) * intensity;
@@ -2006,7 +1997,7 @@ export class SigmaEditRenderer {
       let shakeY = 0;
       if (kickSince < 60 && kick.idx >= 0) {
         const sign = kick.idx % 2 === 0 ? 1 : -1;
-        const amp = (isSecond ? 20 : 12) * intensity;
+        const amp = (isSecond ? 9 : 6) * intensity;
         const falloff = kickSince < 30 ? 1 : 0.25;
         shakeX = sign * amp * falloff;
         shakeY = -sign * amp * 0.8 * falloff;
@@ -2020,7 +2011,7 @@ export class SigmaEditRenderer {
         : 'contrast(136%) brightness(92%) saturate(112%)';
       const baseOpts: ZoomedCoverOptions = { scale, focusX, focusY, shakeX, shakeY, filter: baseFilter };
 
-      this.drawZoomedCover(ctx, frame, w, h, isMirrored, baseOpts);
+      this.drawSmoothCut(c, frame, cutIdx, cutElapsed, cutDuration, baseOpts);
 
       // Ghost residue from the previous cut smears across the cut boundary
       if (cutIdx > 0 && cutElapsed < 100 && !invertHit) {
@@ -2033,7 +2024,7 @@ export class SigmaEditRenderer {
           focusY,
           dx: dir * 24,
           dy: dir * 6,
-          alpha: 0.36 * residue,
+          alpha: 0.22 * residue,
           composite: 'screen',
           filter: 'grayscale(70%) contrast(140%) brightness(135%)',
         });
@@ -2043,7 +2034,7 @@ export class SigmaEditRenderer {
           focusY,
           dx: dir * 46,
           dy: dir * 10,
-          alpha: 0.16 * residue,
+          alpha: 0.1 * residue,
           composite: 'screen',
           filter: 'grayscale(90%) contrast(150%) brightness(140%)',
         });
@@ -2051,8 +2042,8 @@ export class SigmaEditRenderer {
 
       // RGB split on kicks
       if (kickSince < 150) {
-        const split = Math.pow(1 - kickSince / 150, 1.3) * (isSecond ? 20 : 14) * intensity;
-        const alpha = Math.pow(1 - kickSince / 150, 1.4) * 0.42;
+        const split = Math.pow(1 - kickSince / 150, 1.3) * (isSecond ? 9 : 7) * intensity;
+        const alpha = Math.pow(1 - kickSince / 150, 1.4) * 0.24;
         this.drawZoomedCover(ctx, frame, w, h, isMirrored, {
           ...baseOpts, dx: -split, alpha, composite: 'screen',
           filter: 'hue-rotate(65deg) contrast(150%) brightness(122%)',
@@ -2073,7 +2064,7 @@ export class SigmaEditRenderer {
       this.drawVignette(ctx, w, h, isSecond ? 0.46 : 0.5);
 
       if (cutElapsed < 40) {
-        const flashMax = isSecond ? 0.22 : 0.14;
+        const flashMax = isSecond ? 0.12 : 0.08;
         ctx.save();
         ctx.fillStyle = `rgba(255, 255, 255, ${flashMax * (1 - cutElapsed / 40)})`;
         ctx.fillRect(0, 0, w, h);
@@ -2089,7 +2080,7 @@ export class SigmaEditRenderer {
         const dtPulse = elapsed - profile.introPulses[lastPulse];
         if (dtPulse < 160) bump = (1 - dtPulse / 160) * 0.03;
       }
-      this.drawSlowMo(c, 0.42, {
+      this.drawZoomedCover(ctx, latest, w, h, isMirrored, {
         scale: 1.03 + progress * 0.17 + bump + riser * riser * 0.06,
         focusX: eyeFocus.x,
         focusY: eyeFocus.y,
@@ -2110,11 +2101,10 @@ export class SigmaEditRenderer {
         ctx.restore();
       }
     } else if (elapsed < groove1.start) {
-      // Drop hero gap: slow-mo pop with chromatic split
+      // Drop hero gap: live-frame push-in with a restrained chromatic split
       const t = clamp01((elapsed - drop) / Math.max(1, groove1.start - drop));
-      const pair = getFramePairAtTime(frames, c.sessionStartTime + elapsed * 0.5);
-      const frame = pair.a || latest;
-      const gapScale = 1.36 - t * 0.14;
+      const frame = latest;
+      const gapScale = 1.32 - easeOutCubic(t) * 0.12;
       this.drawZoomedCover(ctx, frame, w, h, isMirrored, {
         scale: gapScale, focusX: eyeFocus.x, focusY: eyeFocus.y,
         filter: 'contrast(140%) brightness(96%) saturate(120%)',
@@ -2147,7 +2137,7 @@ export class SigmaEditRenderer {
         shakeY: Math.cos(elapsed * 0.11) * riser * 5,
         filter: `contrast(${Math.round(126 + dark * 10 + riser * 10)}%) brightness(${Math.round(88 - dark * 14 + riser * 20)}%) saturate(${Math.round(88 - dark * 45 + riser * 65)}%)`,
       };
-      this.drawSlowMo(c, 0.32, slowOptions);
+      this.drawZoomedCover(ctx, latest, w, h, isMirrored, slowOptions);
 
       // Sparse hits in the quiet bridge
       for (const hit of [14990, 15640]) {
@@ -2161,15 +2151,14 @@ export class SigmaEditRenderer {
         const period = Math.max(120, 420 - riser * 320);
         const within = (elapsed - riserStart) % period;
         if (within < 55) {
-          const pair = getFramePairAtTime(frames, c.sessionStartTime + elapsed * 0.32);
-          const gf = pair.a || latest;
-          const offset = 5 + riser * 16;
+          const gf = latest;
+          const offset = 3 + riser * 8;
           this.drawZoomedCover(ctx, gf, w, h, isMirrored, {
-            ...slowOptions, dx: -offset, alpha: 0.3 + riser * 0.22, composite: 'screen',
+            ...slowOptions, dx: -offset, alpha: 0.16 + riser * 0.12, composite: 'screen',
             filter: 'hue-rotate(70deg) contrast(160%) brightness(130%)',
           });
           this.drawZoomedCover(ctx, gf, w, h, isMirrored, {
-            ...slowOptions, dx: offset, alpha: 0.3 + riser * 0.22, composite: 'screen',
+            ...slowOptions, dx: offset, alpha: 0.16 + riser * 0.12, composite: 'screen',
             filter: 'hue-rotate(-70deg) contrast(160%) brightness(130%)',
           });
           this.drawColorWash(ctx, w, h, '#ffffff', 0.05 + riser * 0.1, 'screen');
@@ -2190,10 +2179,10 @@ export class SigmaEditRenderer {
         }
       }
     } else {
-      // OUTRO: cold slow-mo settle
+      // OUTRO: cold live-frame settle
       const t = clamp01((elapsed - profile.outroStart) / Math.max(1, totalDuration - profile.outroStart));
       const smooth = 0.5 - 0.5 * Math.cos(Math.PI * t);
-      this.drawSlowMo(c, 0.8, {
+      this.drawZoomedCover(ctx, latest, w, h, isMirrored, {
         scale: 1.08 - smooth * 0.06,
         focusX: eyeFocus.x,
         focusY: eyeFocus.y,
@@ -2226,8 +2215,8 @@ export class SigmaEditRenderer {
       const frame = pickCutFrame(frames, cutIdx, cutElapsed, cutDuration, pattern, cutIdx % 3) || latest;
 
       const scale = isClose
-        ? 1.62 - cutProgress * 0.14 + kickPulse * 0.06 * intensity
-        : 1.06 + cutProgress * 0.06 + kickPulse * 0.04 * intensity;
+        ? 1.38 - cutProgress * 0.08 + kickPulse * 0.035 * intensity
+        : 1.04 + cutProgress * 0.035 + kickPulse * 0.02 * intensity;
       const focusX = isClose ? eyeFocus.x : w / 2;
       const focusY = isClose ? eyeFocus.y : h / 2;
 
@@ -2235,7 +2224,7 @@ export class SigmaEditRenderer {
       let shakeY = 0;
       if (kickSince < 70 && kick.idx >= 0) {
         const sign = kick.idx % 2 === 0 ? 1 : -1;
-        const amp = 14 * intensity;
+        const amp = 7 * intensity;
         const falloff = kickSince < 35 ? 1 : 0.25;
         shakeX = sign * amp * falloff;
         shakeY = -sign * amp * 0.8 * falloff;
@@ -2246,13 +2235,13 @@ export class SigmaEditRenderer {
         ? 'contrast(200%) brightness(150%) saturate(130%)'
         : 'contrast(132%) brightness(96%) saturate(112%) hue-rotate(-6deg)';
 
-      this.drawZoomedCover(ctx, frame, w, h, isMirrored, {
+      this.drawSmoothCut(c, frame, cutIdx, cutElapsed, cutDuration, {
         scale, focusX, focusY, shakeX, shakeY, filter: mainFilter,
       });
 
       if (intensity >= 0.9 && kickSince < 110) {
-        const split = Math.pow(1 - kickSince / 110, 1.2) * 12;
-        const alpha = Math.pow(1 - kickSince / 110, 1.4) * 0.42;
+        const split = Math.pow(1 - kickSince / 110, 1.2) * 6;
+        const alpha = Math.pow(1 - kickSince / 110, 1.4) * 0.22;
         this.drawZoomedCover(ctx, frame, w, h, isMirrored, {
           scale, focusX, focusY, shakeX, shakeY, dx: -split, alpha, composite: 'screen',
           filter: 'hue-rotate(70deg) contrast(150%) brightness(118%)',
@@ -2267,7 +2256,7 @@ export class SigmaEditRenderer {
       this.drawVignette(ctx, w, h, 0.42);
 
       if (kickSince < 90) {
-        const flashAlpha = Math.pow(1 - kickSince / 90, 2) * 0.16 * intensity;
+        const flashAlpha = Math.pow(1 - kickSince / 90, 2) * 0.08 * intensity;
         ctx.save();
         ctx.fillStyle = `rgba(255, 236, 210, ${flashAlpha})`;
         ctx.fillRect(0, 0, w, h);
@@ -2288,7 +2277,7 @@ export class SigmaEditRenderer {
         focusY: eyeFocus.y,
         filter: `contrast(${Math.round(116 + progress * 14)}%) brightness(${Math.round(86 - progress * 8)}%) saturate(94%)`,
       };
-      this.drawSlowMo(c, 0.5, opts);
+      this.drawZoomedCover(ctx, latest, w, h, isMirrored, opts);
       this.drawColorWash(ctx, w, h, accent, 0.1 + progress * 0.12, 'soft-light');
       this.drawVignette(ctx, w, h, 0.4 + progress * 0.2);
 
@@ -2309,7 +2298,7 @@ export class SigmaEditRenderer {
       }
     } else {
       const t = clamp01((elapsed - profile.outroStart) / Math.max(1, totalDuration - profile.outroStart));
-      this.drawSlowMo(c, 0.75, {
+      this.drawZoomedCover(ctx, latest, w, h, isMirrored, {
         scale: 1.03 - t * 0.03,
         focusX: eyeFocus.x,
         focusY: eyeFocus.y,
@@ -2378,9 +2367,9 @@ export class SigmaEditRenderer {
       // Hard snap zoom-out on every cut (fast ease-out, then gentle drift)
       const snap = easeOutCubic(clamp01(cutElapsed / 150));
       const baseScale = isClose
-        ? 1.42 - 0.28 * snap - 0.045 * cutProgress
-        : 1.15 - 0.1 * snap + 0.025 * cutProgress;
-      const scale = baseScale + kickPulse * (isClose ? 0.055 : 0.03) * intensity;
+        ? 1.32 - 0.18 * snap - 0.03 * cutProgress
+        : 1.12 - 0.07 * snap + 0.02 * cutProgress;
+      const scale = baseScale + kickPulse * (isClose ? 0.035 : 0.02) * intensity;
       const focusX = isClose ? eyeFocus.x : w / 2;
       const focusY = isClose ? eyeFocus.y : h / 2;
 
@@ -2388,21 +2377,21 @@ export class SigmaEditRenderer {
       let shakeY = 0;
       if (kickSince < 65 && kick.idx >= 0) {
         const sign = kick.idx % 2 === 0 ? 1 : -1;
-        const amp = 15 * intensity;
+        const amp = 7 * intensity;
         const falloff = kickSince < 32 ? 1 : 0.3;
         shakeX = sign * amp * falloff;
         shakeY = -sign * amp * 0.75 * falloff;
       }
 
       // Negative impact frames: every 4th cut opens on a full inverted frame
-      const negWindow = isClose ? 62 : 48;
+      const negWindow = isClose ? 42 : 34;
       const negFrame = cutIdx % 4 === 3 && cutElapsed < negWindow;
       const negFade = negFrame ? 1 - cutElapsed / negWindow : 0;
       const filter = negFrame
         ? `grayscale(100%) invert(100%) contrast(${Math.round(175 + negFade * 30)}%) brightness(105%)`
         : `grayscale(100%) contrast(172%) brightness(${Math.round(93 + kickPulse * 12)}%)`;
 
-      this.drawZoomedCover(ctx, frame, w, h, isMirrored, {
+      this.drawSmoothCut(c, frame, cutIdx, cutElapsed, cutDuration, {
         scale,
         focusX,
         focusY,
@@ -2414,7 +2403,7 @@ export class SigmaEditRenderer {
       // Kick hit: white flash; every 3rd kick gets a heavy flash + black ink speed lines
       const strongKick = kick.idx >= 0 && kick.idx % 3 === 0;
       if (kickSince < 80) {
-        const flashStrength = strongKick ? 0.5 : 0.16;
+        const flashStrength = strongKick ? 0.2 : 0.08;
         const flashAlpha = Math.pow(1 - kickSince / 80, 1.8) * flashStrength * intensity;
         ctx.save();
         ctx.fillStyle = `rgba(255, 255, 255, ${flashAlpha})`;
@@ -2423,7 +2412,7 @@ export class SigmaEditRenderer {
         if (strongKick) {
           this.drawMangaSpeedLines(
             ctx, focusX, focusY, maxR, '#000000',
-            Math.pow(1 - kickSince / 80, 1.4) * 0.42 * intensity, cutIdx * 7 + kick.idx, kickSince / 80
+            Math.pow(1 - kickSince / 80, 1.4) * 0.25 * intensity, cutIdx * 7 + kick.idx, kickSince / 80
           );
         }
       }
@@ -2432,7 +2421,7 @@ export class SigmaEditRenderer {
       if (isClose && cutElapsed < 110) {
         this.drawMangaSpeedLines(
           ctx, focusX, focusY, maxR, '#000000',
-          0.34 * (1 - cutElapsed / 110) * intensity, cutIdx + 3, cutElapsed / 110
+          0.22 * (1 - cutElapsed / 110) * intensity, cutIdx + 3, cutElapsed / 110
         );
       }
 
@@ -2444,7 +2433,7 @@ export class SigmaEditRenderer {
       } else if (cutIdx % 4 === 3 && cutElapsed >= negWindow && cutElapsed < negWindow + 80) {
         const bloom = 1 - (cutElapsed - negWindow) / 80;
         ctx.save();
-        ctx.fillStyle = `rgba(255, 255, 255, ${bloom * 0.32})`;
+        ctx.fillStyle = `rgba(255, 255, 255, ${bloom * 0.16})`;
         ctx.fillRect(0, 0, w, h);
         ctx.restore();
       }
@@ -2454,7 +2443,7 @@ export class SigmaEditRenderer {
     } else if (mainGroove && elapsed >= mainGroove.end) {
       const t = clamp01((elapsed - profile.outroStart) / Math.max(1, totalDuration - profile.outroStart));
       const smooth = 0.5 - 0.5 * Math.cos(Math.PI * t);
-      this.drawSlowMo(c, 0.8, {
+      this.drawZoomedCover(ctx, latest, w, h, isMirrored, {
         scale: 1.06 - smooth * 0.06,
         focusX: eyeFocus.x,
         focusY: eyeFocus.y,
@@ -2465,27 +2454,23 @@ export class SigmaEditRenderer {
       // Pre-drop build: monochrome push-in, rising ink lines, strobing negative frames
       const t = clamp01((elapsed - preGroove.end) / Math.max(1, mainGroove.start - preGroove.end));
       const remain = mainGroove.start - elapsed;
-      const strobe = remain < 360 && Math.floor(elapsed / 60) % 2 === 0;
-      this.drawSlowMo(c, 0.5, {
-        scale: 1.1 + t * 0.22,
+      const buildPulse = remain < 320 ? 1 - remain / 320 : 0;
+      this.drawZoomedCover(ctx, latest, w, h, isMirrored, {
+        scale: 1.08 + easeOutCubic(t) * 0.16 + buildPulse * 0.02,
         focusX: eyeFocus.x,
         focusY: eyeFocus.y,
-        shakeX: Math.sin(elapsed * 0.085) * t * 6,
-        shakeY: Math.cos(elapsed * 0.11) * t * 5,
-        filter: strobe
-          ? 'grayscale(100%) invert(100%) contrast(195%) brightness(108%)'
-          : `grayscale(100%) contrast(${Math.round(160 + t * 40)}%) brightness(${Math.round(96 - t * 10)}%)`,
+        filter: `grayscale(100%) contrast(${Math.round(155 + t * 24)}%) brightness(${Math.round(96 - t * 6 + buildPulse * 8)}%)`,
       });
       this.drawMangaSpeedLines(
-        ctx, eyeFocus.x, eyeFocus.y, maxR, strobe ? '#ffffff' : '#000000',
-        (0.18 + t * 0.5) * (strobe ? 0.9 : 1), 5, t
+        ctx, eyeFocus.x, eyeFocus.y, maxR, '#000000',
+        0.16 + t * 0.25, 5, t
       );
       this.drawVignette(ctx, w, h, 0.5 + t * 0.25);
       state.lastFrame = latest;
     } else {
       // Opening lead-in before pre-groove starts
       const t = preGroove ? clamp01(elapsed / Math.max(1, preGroove.start)) : 0;
-      this.drawSlowMo(c, 0.55, {
+      this.drawZoomedCover(ctx, latest, w, h, isMirrored, {
         scale: 1.16 - t * 0.1,
         focusX: eyeFocus.x,
         focusY: eyeFocus.y,
@@ -2499,12 +2484,12 @@ export class SigmaEditRenderer {
 
   // ---------------------------------------------------------------
   // STYLE 4: METAMORPHOSIS (metamorphosis) - cinematic transformation
-  //   0.0s  - 10.1s : DORMANT       smooth cool slow-mo, pulse rings
-  //   10.1s - 23.1s : AWAKENING     beat-synced slow-mo cuts, color returns
-  //   23.1s - 33.8s : QUIET         near-monochrome deep slow-mo, sparse pulses
+  //   0.0s  - 10.1s : DORMANT       smooth cool push-in, pulse rings
+  //   10.1s - 23.1s : AWAKENING     beat-synced cuts, color returns
+  //   23.1s - 33.8s : QUIET         near-monochrome build, sparse pulses
   //   33.8s - 35.0s : RISER         push-in, chromatic split, flicker build
   //   35.0s - 64.5s : METAMORPHOSIS vivid violet/cyan cut groove + echoes
-  //   64.5s - end   : OUTRO         slow-mo fade back to natural color
+  //   64.5s - end   : OUTRO         live-frame fade back to natural color
   // ---------------------------------------------------------------
   private renderStrobeFrame(c: FullTrackFrameCtx) {
     const { ctx, profile, frames, w, h, elapsed, totalDuration, isMirrored, eyeFocus, pattern } = c;
@@ -2534,8 +2519,8 @@ export class SigmaEditRenderer {
 
       // Smooth snap zoom-out at cut start, then gentle drift
       const snap = easeOutCubic(clamp01(cutElapsed / 170));
-      const zoomStart = isClose ? (isPre ? 1.34 : 1.56) : (isPre ? 1.14 : 1.17);
-      const zoomOut = isClose ? (isPre ? 0.22 : 0.28) : (isPre ? 0.06 : 0.09);
+      const zoomStart = isClose ? (isPre ? 1.28 : 1.4) : (isPre ? 1.1 : 1.12);
+      const zoomOut = isClose ? (isPre ? 0.16 : 0.2) : (isPre ? 0.04 : 0.05);
       const scale = zoomStart - snap * zoomOut - cutProgress * (isClose ? 0.02 : 0.01)
         + kickPulse * (isClose ? 0.045 : 0.025) * intensity;
       const focusX = isClose ? eyeFocus.x : w / 2;
@@ -2545,7 +2530,7 @@ export class SigmaEditRenderer {
       let shakeY = 0;
       if (kickSince < 60 && kick.idx >= 0) {
         const sign = kick.idx % 2 === 0 ? 1 : -1;
-        const amp = (isPre ? 8 : 13) * intensity;
+        const amp = (isPre ? 5 : 7) * intensity;
         const falloff = kickSince < 30 ? 1 : 0.25;
         shakeX = sign * amp * falloff;
         shakeY = -sign * amp * 0.8 * falloff;
@@ -2561,18 +2546,18 @@ export class SigmaEditRenderer {
         : 'contrast(138%) brightness(97%) saturate(122%)';
       const baseOpts: ZoomedCoverOptions = { scale, focusX, focusY, shakeX, shakeY, filter: baseFilter };
 
+      this.drawSmoothCut(c, frame, cutIdx, cutElapsed, cutDuration, baseOpts);
+
       // Subtle afterimage echoes on main-groove close-ups
       if (!isPre && isClose && !invertHit) {
-        this.drawEchoes(c, frame, 2, 16, 0.18, baseOpts, 'grayscale(60%) contrast(140%) brightness(130%)');
+        this.drawEchoes(c, frame, 2, 16, 0.12, baseOpts, 'grayscale(60%) contrast(140%) brightness(130%)');
       }
-
-      this.drawZoomedCover(ctx, frame, w, h, isMirrored, baseOpts);
 
       // Chromatic split on kicks
       const splitWindow = isPre ? 80 : 110;
       if (kickSince < splitWindow) {
-        const split = Math.pow(1 - kickSince / splitWindow, 1.3) * (isPre ? 8 : 16) * intensity;
-        const alpha = Math.pow(1 - kickSince / splitWindow, 1.5) * (isPre ? 0.32 : 0.45);
+        const split = Math.pow(1 - kickSince / splitWindow, 1.3) * (isPre ? 5 : 8) * intensity;
+        const alpha = Math.pow(1 - kickSince / splitWindow, 1.5) * (isPre ? 0.2 : 0.26);
         this.drawZoomedCover(ctx, frame, w, h, isMirrored, {
           ...baseOpts, dx: -split, alpha, composite: 'screen',
           filter: 'hue-rotate(75deg) contrast(150%) brightness(122%)',
@@ -2593,14 +2578,14 @@ export class SigmaEditRenderer {
       this.drawVignette(ctx, w, h, isPre ? 0.42 : 0.45);
 
       if (cutElapsed < 45) {
-        const flashMax = isPre ? 0.12 : 0.2;
+        const flashMax = isPre ? 0.08 : 0.11;
         ctx.save();
         ctx.fillStyle = `rgba(255, 255, 255, ${flashMax * (1 - cutElapsed / 45)})`;
         ctx.fillRect(0, 0, w, h);
         ctx.restore();
       }
     } else if (elapsed < preStart) {
-      // DORMANT: smooth cool slow-motion opening with pulse rings
+      // DORMANT: smooth live-frame opening with pulse rings
       const progress = clamp01(elapsed / Math.max(1, preStart));
       const lastPulse = this.getLastKickIndex(profile.introPulses, elapsed);
       let bump = 0;
@@ -2608,8 +2593,8 @@ export class SigmaEditRenderer {
         const dtPulse = elapsed - profile.introPulses[lastPulse];
         if (dtPulse < 160) bump = (1 - dtPulse / 160) * 0.035;
       }
-      this.drawSlowMo(c, 0.4, {
-        scale: 1.02 + progress * 0.16 + bump,
+      this.drawZoomedCover(ctx, latest, w, h, isMirrored, {
+        scale: 1.02 + progress * 0.12 + bump,
         focusX: eyeFocus.x,
         focusY: eyeFocus.y,
         filter: `contrast(${Math.round(122 + progress * 8)}%) brightness(${Math.round(88 + progress * 6)}%) saturate(${Math.round(72 + progress * 18)}%)`,
@@ -2623,8 +2608,9 @@ export class SigmaEditRenderer {
         }
       }
     } else if (elapsed < breakdownStart) {
-      this.drawSlowMo(c, 0.4, {
-        scale: 1.16,
+      const holdProgress = clamp01((elapsed - preStart) / Math.max(1, breakdownStart - preStart));
+      this.drawZoomedCover(ctx, latest, w, h, isMirrored, {
+        scale: 1.14 - easeOutCubic(holdProgress) * 0.05,
         focusX: eyeFocus.x,
         focusY: eyeFocus.y,
         filter: 'contrast(130%) brightness(92%) saturate(85%)',
@@ -2648,7 +2634,7 @@ export class SigmaEditRenderer {
         shakeY: Math.cos(elapsed * 0.11) * riser * 5,
         filter: `saturate(${sat}%) contrast(${contrast}%) brightness(${bright}%)`,
       };
-      this.drawSlowMo(c, 0.3, slowOptions);
+      this.drawZoomedCover(ctx, latest, w, h, isMirrored, slowOptions);
 
       // Sparse quiet pulses from the ambient stabs
       const pulses = profile.breakdownPulses ?? [];
@@ -2664,15 +2650,14 @@ export class SigmaEditRenderer {
         const period = Math.max(150, 650 - riser * 500);
         const within = (elapsed - riserStart) % period;
         if (within < 65) {
-          const pair = getFramePairAtTime(frames, c.sessionStartTime + elapsed * 0.3);
-          const gf = pair.a || latest;
-          const offset = 4 + riser * 22;
+          const gf = latest;
+          const offset = 3 + riser * 9;
           this.drawZoomedCover(ctx, gf, w, h, isMirrored, {
-            ...slowOptions, dx: -offset, alpha: 0.3 + riser * 0.25, composite: 'screen',
+            ...slowOptions, dx: -offset, alpha: 0.16 + riser * 0.12, composite: 'screen',
             filter: 'hue-rotate(70deg) contrast(160%) brightness(130%)',
           });
           this.drawZoomedCover(ctx, gf, w, h, isMirrored, {
-            ...slowOptions, dx: offset, alpha: 0.3 + riser * 0.25, composite: 'screen',
+            ...slowOptions, dx: offset, alpha: 0.16 + riser * 0.12, composite: 'screen',
             filter: 'hue-rotate(-70deg) contrast(160%) brightness(130%)',
           });
           this.drawColorWash(ctx, w, h, '#ffffff', 0.05 + riser * 0.1, 'screen');
@@ -2687,16 +2672,16 @@ export class SigmaEditRenderer {
         const rise = 1 - remain / 320;
         if (Math.floor(elapsed / 45) % 2 === 0) {
           ctx.save();
-          ctx.fillStyle = `rgba(255, 255, 255, ${0.05 + rise * 0.2})`;
+          ctx.fillStyle = `rgba(255, 255, 255, ${0.03 + rise * 0.08})`;
           ctx.fillRect(0, 0, w, h);
           ctx.restore();
         }
       }
     } else if (mainGroove && elapsed >= mainGroove.end) {
-      // OUTRO: smooth slow-mo back to natural color
+      // OUTRO: smooth live-frame return to natural color
       const t = clamp01((elapsed - profile.outroStart) / Math.max(1, totalDuration - profile.outroStart));
       const smooth = 0.5 - 0.5 * Math.cos(Math.PI * t);
-      this.drawSlowMo(c, 0.8, {
+      this.drawZoomedCover(ctx, latest, w, h, isMirrored, {
         scale: 1.06 - smooth * 0.06,
         focusX: eyeFocus.x,
         focusY: eyeFocus.y,
@@ -2707,9 +2692,8 @@ export class SigmaEditRenderer {
     } else {
       // METAMORPHOSIS drop gap: hero chromatic pop before cut grid starts
       const t = clamp01((elapsed - profile.dropTime) / Math.max(1, (mainGroove?.start ?? profile.dropTime) - profile.dropTime));
-      const pair = getFramePairAtTime(frames, c.sessionStartTime + elapsed * 0.5);
-      const frame = pair.a || latest;
-      const gapScale = 1.3 - t * 0.12;
+      const frame = latest;
+      const gapScale = 1.28 - easeOutCubic(t) * 0.1;
       this.drawZoomedCover(ctx, frame, w, h, isMirrored, {
         scale: gapScale,
         focusX: eyeFocus.x,
@@ -2719,15 +2703,15 @@ export class SigmaEditRenderer {
       const gapSplit = 12 * (1 - t * 0.4);
       this.drawZoomedCover(ctx, frame, w, h, isMirrored, {
         scale: gapScale, focusX: eyeFocus.x, focusY: eyeFocus.y, dx: -gapSplit,
-        alpha: 0.35 * (1 - t * 0.4), composite: 'screen',
+        alpha: 0.2 * (1 - t * 0.4), composite: 'screen',
         filter: 'hue-rotate(80deg) contrast(150%) brightness(120%)',
       });
       this.drawZoomedCover(ctx, frame, w, h, isMirrored, {
         scale: gapScale, focusX: eyeFocus.x, focusY: eyeFocus.y, dx: gapSplit,
-        alpha: 0.35 * (1 - t * 0.4), composite: 'screen',
+        alpha: 0.2 * (1 - t * 0.4), composite: 'screen',
         filter: 'hue-rotate(-80deg) contrast(150%) brightness(120%)',
       });
-      this.drawSynthWash(ctx, w, h, accent, '#38bdf8', 0.22);
+      this.drawSynthWash(ctx, w, h, accent, '#38bdf8', 0.14);
       this.drawVignette(ctx, w, h, 0.5);
     }
   }
@@ -2783,7 +2767,6 @@ export class SigmaEditRenderer {
         h,
         elapsed,
         totalDuration,
-        sessionStartTime,
         isMirrored,
         eyeFocus,
         pattern: CUT_SLOT_PATTERN,
